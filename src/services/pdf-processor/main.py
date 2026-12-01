@@ -76,7 +76,6 @@ async def process_pdf(file: UploadFile = File(...)):
         ):
             raise HTTPException(status_code=503, detail=str(e)) from e
         raise HTTPException(
-            console.log("This is the error", e),
             status_code=500,
             detail=str(e) if isinstance(e, RuntimeError) else "PDF processing failed",
         ) from e
