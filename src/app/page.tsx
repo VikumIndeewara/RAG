@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import { authClient } from "@/app/lib/auth-client";
+import { authClient } from "@/lib/auth-client";
 
 type Provider = "google" | "github";
 
@@ -97,6 +97,7 @@ export default function Home() {
               <span className="profile-label">SIGNED IN AS</span>
               <span className="profile-email">{user.email}</span>
             </div>
+            <Link className="workspace-link" href="/upload">Upload a document <span aria-hidden="true">↗</span></Link>
             <button className="sign-out-button" type="button" onClick={signOut} disabled={isSigningOut}>
               {isSigningOut ? "Signing out…" : "Sign out"}
             </button>

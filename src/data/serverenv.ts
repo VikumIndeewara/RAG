@@ -10,6 +10,8 @@ export const serverEnv = createEnv({
     GITHUB_CLIENT_SECRET: z.string().optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
+    EMBEDDING_MODEL: z.string().optional(),
+    BASE_URL: z.string().optional(),
   },
   experimental__runtimeEnv: process.env,
   emptyStringAsUndefined: true,
