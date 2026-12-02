@@ -1,4 +1,4 @@
-import { serverEnv } from '@/app/data/serverenv';
+import { serverEnv } from '@/data/serverenv';
 import 'dotenv/config';
 import { defineConfig } from 'drizzle-kit';
 

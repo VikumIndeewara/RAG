@@ -1,0 +1,85 @@
+import os
+import tempfile
+
+from fastapi import FastAPI, UploadFile, File, HTTPException
+
+from parser import converter
+from chunker import create_chunks
+from embeddings import create_embeddings
+
+app = FastAPI()
+
+MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
+
+@app.get("/")
+def home():
+    return {"message": "PDF Processor API is running"}
+
+
+@app.post("/process-pdf")
+async def process_pdf(file: UploadFile = File(...)):
+
+    if not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF files are supported"
+        )
+
+    content = await file.read()
+
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="PDF exceeds 20 MB limit"
+        )
+
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid PDF file"
+        )
+
+    temp_path = None
+
+    try:
+        with tempfile.NamedTemporaryFile(
+            delete=False,
+            suffix=".pdf"
+        ) as temp_file:
+
+            temp_file.write(content)
+            temp_path = temp_file.name
+
+        result = converter.convert(temp_path)
+
+        doc = result.document
+
+        chunks = create_chunks(doc)
+        if not chunks:
+            raise ValueError("No readable text was found in this PDF")
+
+        embeddings = await create_embeddings([chunk["content"] for chunk in chunks])
+        for chunk, embedding in zip(chunks, embeddings):
+            chunk["embedding"] = embedding
+
+        return {
+            "filename": file.filename,
+            "page_count": len(doc.pages),
+            "chunk_count": len(chunks),
+            "chunks": chunks
+        }
+
+    except Exception as e:
+        if isinstance(e, RuntimeError) and (
+            str(e).startswith("OPENAI_API_KEY") or
+            str(e).startswith("EMBEDDING_PROVIDER")
+        ):
+            raise HTTPException(status_code=503, detail=str(e)) from e
+        raise HTTPException(
+            status_code=500,
+            detail=str(e) if isinstance(e, RuntimeError) else "PDF processing failed",
+        ) from e
+
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)

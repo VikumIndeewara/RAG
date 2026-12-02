@@ -1,0 +1,39 @@
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { serverEnv } from "@/data/serverenv";
+import { db } from "@/app/db/db";
+import { authSchema } from "@/app/db/auth-schema";
+
+const socialProviders = {
+  ...(serverEnv.GITHUB_CLIENT_ID && serverEnv.GITHUB_CLIENT_SECRET
+    ? {
+        github: {
+          clientId: serverEnv.GITHUB_CLIENT_ID,
+          clientSecret: serverEnv.GITHUB_CLIENT_SECRET,
+        },
+      }
+    : {}),
+  ...(serverEnv.GOOGLE_CLIENT_ID && serverEnv.GOOGLE_CLIENT_SECRET
+    ? {
+        google: {
+          clientId: serverEnv.GOOGLE_CLIENT_ID,
+          clientSecret: serverEnv.GOOGLE_CLIENT_SECRET,
+        },
+      }
+    : {}),
+};
+
+export const auth = betterAuth({
+  appName: "RagApp",
+  baseURL: serverEnv.BETTER_AUTH_URL,
+  secret: serverEnv.BETTER_AUTH_SECRET,
+  database: drizzleAdapter(db, {
+    provider: "pg",
+    schema: authSchema,
+  }),
+  socialProviders,
+  plugins: [nextCookies()],
+});
+
+export type Session = typeof auth.$Infer.Session;
