@@ -44,6 +44,8 @@ next-env.d.ts
 
 #agents
 .agents
+.agents/
+AGENTS.md
 
 #virtual environments
 .venv
@@ -75,3 +77,7 @@ node_modules/
 # Build files
 dist/
 build/
+
+
+#utils
+errors.md

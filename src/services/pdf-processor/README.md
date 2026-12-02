@@ -6,20 +6,25 @@ Run the FastAPI service from this directory:
 uvicorn main:app --reload --port 8000
 ```
 
-By default, the processor uses the OpenAI-compatible local endpoint
-`http://localhost:1235/v1` with `text-embedding-qwen3-embedding-0.6b`. Set
-`EMBEDDING_PROVIDER=openai` in production to use OpenAI's
-`text-embedding-3-small`; provide `OPENAI_API_KEY` in the processor's
-environment. Both providers are configured to return 1024-dimensional vectors
-to match the database schema. You can override `EMBEDDING_BASE_URL`,
-`EMBEDDING_MODEL`, and, for local servers that require authentication,
-`EMBEDDING_API_KEY`.
+The processor uses the OpenAI Python SDK with the OpenAI-compatible local
+endpoint `http://localhost:1235/v1` and
+`text-embedding-qwen3-embedding-0.6b` by default. Install the dependencies in
+`requirements.txt` before starting the service. The Qwen model returns 1024
+dimensions by default; the processor checks this against the database schema
+and does not send a `dimensions` option to local servers.
+
+You can override `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, and
+`EMBEDDING_API_KEY`. To use OpenAI directly, set `EMBEDDING_BASE_URL` to
+`https://api.openai.com/v1`, `EMBEDDING_MODEL=text-embedding-3-small`, and
+provide `OPENAI_API_KEY`. That model is requested with 1024 dimensions to match
+the database schema.
 
 For example, production processor environment:
 
 ```sh
-EMBEDDING_PROVIDER=openai
 OPENAI_API_KEY=your-openai-api-key
+EMBEDDING_BASE_URL=https://api.openai.com/v1
+EMBEDDING_MODEL=text-embedding-3-small
 ```
 
 The chunker uses the `text-embedding-3-small` tokenizer with a 1000-token
