@@ -48,7 +48,7 @@ export default function UploadPage() {
     formData.append("file", file);
 
     try {
-      const result = await new Promise<{ response: Response; body: { error?: string; chunkCount?: number } }>((resolve, reject) => {
+      const result = await new Promise<{ response: Response; body: { error?: string; chunkCount?: number; duplicateType?: "file" | "text" } }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", "/api/upload");
         xhr.responseType = "json";
@@ -67,7 +67,13 @@ export default function UploadPage() {
       if (!result.response.ok) throw new Error(result.body.error ?? "Upload failed. Please try again.");
       setProgress(100);
       setState("success");
-      setMessage(`${file.name} is ready. ${result.body.chunkCount ?? 0} searchable sections added.`);
+      if (result.body.duplicateType === "file") {
+        setMessage(`${file.name} has already been uploaded. No new sections were added.`);
+      } else if (result.body.duplicateType === "text") {
+        setMessage(`${file.name} contains the same extracted text as an existing PDF. No new sections were added.`);
+      } else {
+        setMessage(`${file.name} is ready. ${result.body.chunkCount ?? 0} searchable sections added.`);
+      }
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
     } catch (error) {
