@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@import "katex/dist/katex.min.css";
+
 :root {
   --background: #f5f4f0;
   --foreground: #20211e;
@@ -219,10 +221,36 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .chat-message { display: flex; align-items: flex-start; gap: 11px; padding: 17px 0; animation: fade-in 200ms ease both; }
 .message-avatar { width: 28px; height: 28px; font-size: 12px; }
 .message-author { margin: 3px 0 6px; color: #7a8278; font-size: 10px; font-weight: 650; }
-.chat-message p { max-width: 580px; margin: 0; color: #343a33; font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
+.user-message > div > p { max-width: 580px; margin: 0; color: #343a33; font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
 .assistant-avatar { display: grid; width: 28px; height: 28px; flex: 0 0 auto; place-items: center; border: 1px solid #e7ece3; border-radius: 9px; background: #f5f8f2; color: #667d61; }
 .assistant-message-body { min-width: 0; flex: 1; }
-.assistant-message-body > p { margin-bottom: 10px; }
+.markdown-content { max-width: 100%; color: #343a33; font-size: 12px; line-height: 1.75; overflow-wrap: anywhere; }
+.markdown-content > :first-child { margin-top: 0; }
+.markdown-content > :last-child { margin-bottom: 0; }
+.markdown-content p { margin: 0 0 10px; white-space: normal; }
+.markdown-content h1, .markdown-content h2, .markdown-content h3, .markdown-content h4 { margin: 17px 0 8px; color: #30372f; font-weight: 650; line-height: 1.35; }
+.markdown-content h1 { font-size: 18px; }
+.markdown-content h2 { font-size: 16px; }
+.markdown-content h3, .markdown-content h4 { font-size: 14px; }
+.markdown-content ul, .markdown-content ol { margin: 5px 0 12px; padding-left: 22px; }
+.markdown-content li { margin: 3px 0; padding-left: 2px; }
+.markdown-content li > p { margin: 0; }
+.markdown-content blockquote { margin: 10px 0; padding: 2px 0 2px 12px; border-left: 2px solid #dce5d7; color: #687365; }
+.markdown-content a { color: #4f7048; text-decoration: underline; text-underline-offset: 2px; }
+.markdown-content a[href^="#source-"] { display: inline-block; padding: 0 2px; border-radius: 3px; color: #4e7048; font-weight: 650; text-decoration: none; }
+.markdown-content a[href^="#source-"]:hover, .markdown-content a[href^="#source-"]:focus-visible { background: #edf3e9; text-decoration: underline; }
+.markdown-content code { padding: 2px 4px; border-radius: 4px; background: #f2f4f0; color: #52624d; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .92em; }
+.markdown-content pre { max-width: 100%; overflow-x: auto; margin: 10px 0 13px; padding: 12px; border: 1px solid #e9ede7; border-radius: 8px; background: #f8faf7; line-height: 1.55; }
+.markdown-content pre code { padding: 0; background: transparent; color: inherit; font-size: 11px; }
+.markdown-content table { width: 100%; margin: 10px 0 13px; border-collapse: collapse; font-size: 11px; }
+.markdown-content th, .markdown-content td { padding: 7px 9px; border: 1px solid #e5eae2; text-align: left; vertical-align: top; }
+.markdown-content th { background: #f5f7f3; font-weight: 650; }
+.markdown-content hr { margin: 14px 0; border: 0; border-top: 1px solid #e9ede7; }
+.markdown-content .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: 3px 0; }
+.source-markdown { margin: 9px 0 0 36px; color: #51594f; font-size: 11px; line-height: 1.7; }
+.source-markdown p { margin-bottom: 7px; }
+.source-markdown pre { margin: 7px 0; padding: 9px; }
+.retrieved-result:target { border-color: #b9cdb1; background: #fbfdf9; box-shadow: 0 0 0 3px rgb(94 120 88 / 9%); }
 .retrieved-result { margin-top: 10px; padding: 13px 14px; border: 1px solid #e9ede7; border-radius: 9px; background: #fff; box-shadow: 0 2px 5px rgb(27 36 25 / 3%); }
 .retrieved-source { display: flex; min-width: 0; align-items: center; gap: 9px; }
 .source-icon { display: grid; width: 27px; height: 27px; flex: 0 0 auto; place-items: center; border-radius: 7px; background: #f2f5ef; color: #76856e; }
