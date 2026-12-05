@@ -14,7 +14,13 @@ export function getUploadFileIssue(file: File | null): UploadIssue | null {
   return null;
 }
 
-type ProcessedChunk = { content: string; embedding: number[] };
+type ProcessedChunk = {
+  content: string;
+  embedding: number[];
+  chunkIndex?: number;
+  pageNumbers?: number[];
+  headings?: string[];
+};
 
 export function getProcessorChunks(
   result: unknown,
@@ -37,7 +43,20 @@ export function getProcessorChunks(
     ) {
       return { error: "The processor returned an invalid embedding." };
     }
-    chunks.push({ content: item.content, embedding: item.embedding as number[] });
+    const normalized: ProcessedChunk = {
+      content: item.content,
+      embedding: item.embedding as number[],
+    };
+    if ("chunk_index" in item && Number.isInteger(item.chunk_index)) {
+      normalized.chunkIndex = item.chunk_index as number;
+    }
+    if ("page_numbers" in item && Array.isArray(item.page_numbers) && item.page_numbers.every(Number.isInteger)) {
+      normalized.pageNumbers = item.page_numbers as number[];
+    }
+    if ("headings" in item && Array.isArray(item.headings) && item.headings.every((heading: unknown) => typeof heading === "string")) {
+      normalized.headings = item.headings as string[];
+    }
+    chunks.push(normalized);
   }
   return { chunks };
 }

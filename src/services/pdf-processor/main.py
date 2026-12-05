@@ -2,6 +2,7 @@ import os
 import tempfile
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from pydantic import BaseModel, Field
 
 from parser import converter
 from chunker import create_chunks
@@ -11,9 +12,22 @@ app = FastAPI()
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 
+
+class EmbedRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20_000)
+
 @app.get("/")
 def home():
     return {"message": "PDF Processor API is running"}
+
+
+@app.post("/embed")
+async def embed_query(request: EmbedRequest):
+    try:
+        vectors = await create_embeddings([request.text])
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return {"embedding": vectors[0]}
 
 
 @app.post("/process-pdf")

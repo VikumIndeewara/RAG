@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { db } from "@/app/db/db";
 import { chunks } from "@/app/db/chunk-schema";
+import { documents } from "@/app/db/document-schema";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
 
 const PDF_PROCESSOR_URL = process.env.PDF_PROCESSOR_URL ?? "http://localhost:8000";
@@ -56,17 +57,46 @@ export async function POST(request: Request) {
     return Response.json({ error: processed.error }, { status: 502 });
   }
 
-  const rows: { id: string; startPosition: number; embedding: number[]; text: string }[] = [];
+  const documentId = randomUUID();
+  const documentPageCount =
+    typeof result === "object" && result !== null && "page_count" in result &&
+    typeof result.page_count === "number" && Number.isInteger(result.page_count)
+      ? result.page_count
+      : null;
+  const rows: {
+    id: string;
+    userId: string;
+    documentId: string;
+    startPosition: number;
+    pageStart: number | null;
+    pageEnd: number | null;
+    headingPath: string[];
+    embedding: number[];
+    text: string;
+  }[] = [];
   for (const [index, item] of processed.chunks.entries()) {
+    const pages = item.pageNumbers?.filter((page) => page > 0).sort((a, b) => a - b) ?? [];
     rows.push({
       id: randomUUID(),
-      startPosition: index,
+      userId: session.user.id,
+      documentId,
+      startPosition: item.chunkIndex ?? index,
+      pageStart: pages[0] ?? null,
+      pageEnd: pages.at(-1) ?? null,
+      headingPath: item.headings ?? [],
       embedding: item.embedding as number[],
       text: item.content,
     });
   }
 
   try {
+    await db.insert(documents).values({
+      id: documentId,
+      userId: session.user.id,
+      title: file.name.replace(/\.pdf$/i, ""),
+      originalFilename: file.name,
+      pageCount: documentPageCount,
+    });
     for (let start = 0; start < rows.length; start += 50) {
       await db.insert(chunks).values(rows.slice(start, start + 50));
     }

@@ -1,0 +1,138 @@
+import { sql } from "drizzle-orm";
+import { db } from "@/app/db/db";
+import { embedText } from "./embedding";
+
+export const DEFAULT_RELEVANCE_THRESHOLD = 0.40;
+const CANDIDATE_LIMIT = 40;
+const DEFAULT_RESULT_LIMIT = 15;
+
+export type RetrievedChunk = {
+  id: string;
+  text: string;
+  semanticScore: number;
+  lexicalScore: number;
+  relevanceScore: number;
+  source: {
+    documentId: string;
+    title: string;
+    filename: string;
+    chunkIndex: number | null;
+    pageStart: number | null;
+    pageEnd: number | null;
+    headingPath: string[];
+  };
+};
+
+type SearchRow = {
+  id: string;
+  text: string;
+  semantic_score: number | string;
+  lexical_score: number | string;
+  relevance_score: number | string;
+  document_id: string;
+  title: string;
+  original_filename: string;
+  start_position: number | null;
+  page_start: number | null;
+  page_end: number | null;
+  heading_path: string[] | null;
+};
+
+export type SearchOptions = {
+  userId: string;
+  query: string;
+  limit?: number;
+  relevanceThreshold?: number;
+};
+
+/** Embed a query and retrieve only the signed-in user's chunks that clear the semantic cutoff. */
+export async function searchRelevantChunks({
+  userId,
+  query,
+  limit = DEFAULT_RESULT_LIMIT,
+  relevanceThreshold = DEFAULT_RELEVANCE_THRESHOLD,
+}: SearchOptions): Promise<RetrievedChunk[]> {
+  const normalizedQuery = query.trim().replace(/\s+/g, " ");
+  if (!normalizedQuery) return [];
+  const embedding = await embedText(normalizedQuery);
+  const vectorLiteral = `[${embedding.join(",")}]`;
+  const safeLimit = Math.max(1, Math.min(Math.trunc(limit), 20));
+  const threshold = Math.max(0, Math.min(relevanceThreshold, 1));
+
+  const result = await db.execute(sql`
+    WITH query_data AS (
+      SELECT ${vectorLiteral}::vector AS embedding,
+             plainto_tsquery('english', ${normalizedQuery}) AS keywords
+    ),
+    vector_candidates AS (
+      SELECT c.id
+      FROM chunks c CROSS JOIN query_data q
+      WHERE c.user_id = ${userId} AND c.document_id IS NOT NULL
+      ORDER BY c.embedding <=> q.embedding
+      LIMIT ${CANDIDATE_LIMIT}
+    ),
+    keyword_candidates AS (
+      SELECT c.id
+      FROM chunks c CROSS JOIN query_data q
+      WHERE c.user_id = ${userId}
+        AND c.document_id IS NOT NULL
+        AND to_tsvector('english', c.text) @@ q.keywords
+      ORDER BY ts_rank_cd(to_tsvector('english', c.text), q.keywords) DESC
+      LIMIT ${CANDIDATE_LIMIT}
+    ),
+    candidate_ids AS (
+      SELECT id FROM vector_candidates
+      UNION
+      SELECT id FROM keyword_candidates
+    ),
+    scored AS (
+      SELECT c.id,
+             c.text,
+             greatest(0, least(1, 1 - (c.embedding <=> q.embedding))) AS semantic_score,
+             ts_rank_cd(to_tsvector('english', c.text), q.keywords) AS lexical_score,
+             d.id AS document_id,
+             d.title,
+             d.original_filename,
+             c.start_position,
+             c.page_start,
+             c.page_end,
+             c.heading_path
+      FROM candidate_ids ids
+      JOIN chunks c ON c.id = ids.id
+      JOIN documents d ON d.id = c.document_id AND d.user_id = ${userId}
+      CROSS JOIN query_data q
+      WHERE c.user_id = ${userId}
+    ),
+    normalized AS (
+      SELECT *, max(lexical_score) OVER () AS max_lexical_score
+      FROM scored
+    )
+    SELECT id, text, semantic_score, lexical_score,
+           (0.8 * semantic_score + 0.2 * CASE
+             WHEN max_lexical_score > 0 THEN lexical_score / max_lexical_score
+             ELSE 0
+           END) AS relevance_score,
+           document_id, title, original_filename, page_start, page_end, heading_path
+    FROM normalized
+    WHERE semantic_score >= ${threshold}
+    ORDER BY relevance_score DESC, semantic_score DESC, id
+    LIMIT ${safeLimit}
+  `);
+
+  return (result.rows as SearchRow[]).map((row) => ({
+    id: row.id,
+    text: row.text,
+    semanticScore: Number(row.semantic_score),
+    lexicalScore: Number(row.lexical_score),
+    relevanceScore: Number(row.relevance_score),
+    source: {
+      documentId: row.document_id,
+      title: row.title,
+      filename: row.original_filename,
+      chunkIndex: row.start_position,
+      pageStart: row.page_start,
+      pageEnd: row.page_end,
+      headingPath: row.heading_path ?? [],
+    },
+  }));
+}

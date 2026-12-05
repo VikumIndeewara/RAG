@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Sign in | RagApp",
-  description: "Sign in to your RagApp workspace.",
+  title: "RagApp | Your knowledge, in conversation",
+  description: "Ask questions and explore the resources in your RagApp workspace.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
