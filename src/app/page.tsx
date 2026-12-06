@@ -2,58 +2,10 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import ReactMarkdown from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { authClient } from "@/lib/auth-client";
-
-const markdownPlugins = [remarkGfm, remarkMath];
-const markdownRenderPlugins = [rehypeKatex];
-const markdownCodePattern = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`+[^`\n]*?`+)/g;
-
-function normalizeMathDelimiters(text: string) {
-  return text.split(markdownCodePattern).map((part, index) => {
-    if (index % 2 === 1) return part;
-    return part
-      .replace(/\\\[([\s\S]*?)\\\]/g, (_match, expression: string) => `$$${expression}$$`)
-      .replace(/\\\(([\s\S]*?)\\\)/g, (_match, expression: string) => `$${expression}$`);
-  }).join("");
-}
-
-function linkCitations(text: string, validCitationIds: Set<string>) {
-  return text.split(markdownCodePattern).map((part, index) => {
-    if (index % 2 === 1) return part;
-    return part.replace(/\[(S\d+)\]/g, (marker, citationId: string) =>
-      validCitationIds.has(citationId) ? `[${marker}](#source-${citationId})` : marker,
-    );
-  }).join("");
-}
-
-function MarkdownContent({ text, className, citationIds = [] }: { text: string; className: string; citationIds?: string[] }) {
-  const validCitationIds = new Set(citationIds);
-  const markdown = linkCitations(normalizeMathDelimiters(text), validCitationIds);
-
-  function handleCitationClick(event: MouseEvent<HTMLDivElement>) {
-    const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#source-"]');
-    if (!link) return;
-    const source = document.getElementById(link.hash.slice(1));
-    if (!source) return;
-
-    event.preventDefault();
-    const disclosure = source.closest("details");
-    if (disclosure) disclosure.open = true;
-    window.history.replaceState(null, "", link.hash);
-    requestAnimationFrame(() => source.scrollIntoView({ behavior: "smooth", block: "center" }));
-  }
-
-  return <div className={`markdown-content ${className}`} onClick={handleCitationClick}>
-    <ReactMarkdown remarkPlugins={markdownPlugins} rehypePlugins={markdownRenderPlugins}>
-      {markdown}
-    </ReactMarkdown>
-  </div>;
-}
+import { MarkdownContent } from "@/components/markdown-content";
+import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
 
 type IconName = "menu" | "plus" | "settings" | "search" | "paperclip" | "arrow" | "spark" | "chevron" | "close" | "book" | "message";
 
@@ -83,6 +35,8 @@ type SearchResult = {
     documentId: string;
     title: string;
     filename: string;
+    sourceUrl: string | null;
+    hasSourceFile: boolean;
     chunkIndex: number | null;
     pageStart: number | null;
     pageEnd: number | null;
@@ -107,6 +61,7 @@ export default function Home() {
   const [selectedModel, setSelectedModel] = useState("");
   const [modelError, setModelError] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
+  const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const user = session?.user;
@@ -145,6 +100,7 @@ export default function Home() {
 
   function startNewChat() {
     setMessages([]);
+    setPreviewSource(null);
     setPrompt("");
     setAttached([]);
     setNotice("");
@@ -199,7 +155,7 @@ export default function Home() {
   }
 
   return (
-    <main className={`chat-app${collapsed ? " sidebar-collapsed" : ""}`}>
+    <main className={`chat-app${collapsed ? " sidebar-collapsed" : ""}${previewSource ? " source-preview-open" : ""}`}>
       <aside className="chat-sidebar" aria-label="Main navigation">
         <div className="sidebar-top">
           <div className="sidebar-brand-row">
@@ -219,6 +175,7 @@ export default function Home() {
         </div>
       </aside>
 
+      <div className={`chat-workspace${previewSource ? " source-preview-open" : ""}`}>
       <section className="chat-main">
         <header className="chat-header">
           <div className="header-left">
@@ -265,19 +222,19 @@ export default function Home() {
                 <div className="assistant-avatar"><Icon name="spark" size={15} /></div>
                 <div className="assistant-message-body">
                   <div className="message-author">RagApp · {message.model || "Answer"}</div>
-                  <MarkdownContent text={message.text} className="assistant-markdown" citationIds={message.citations?.map(({ citationId }) => citationId)} />
+                  <MarkdownContent text={message.text} className="assistant-markdown" citationIds={message.citations?.map(({ citationId }) => citationId)} onCitationClick={(citationId) => {
+                    const source = message.citations?.find((citation) => citation.citationId === citationId);
+                    if (source) setPreviewSource(source);
+                  }} />
                   {!!message.results?.length && <details className="sources-disclosure">
                     <summary><span>Sources</span><span className="source-count">{message.results.length} {message.results.length === 1 ? "passage" : "passages"}</span><Icon name="chevron" size={15} /></summary>
                     <div className="source-list">{message.results.map((result, index) => {
                       const citationId = message.citations?.[index]?.citationId ?? `S${index + 1}`;
-                      return <section className="retrieved-result" id={`source-${citationId}`} key={result.id}>
+                      return <section className="retrieved-result" id={`source-${message.id}-${citationId}`} key={result.id}>
                         <div className="retrieved-source">
                           <span className="citation-tag">[{citationId}]</span>
                           <span className="source-icon"><Icon name="book" size={14} /></span>
-                          <div className="source-metadata">
-                            <strong>{result.source.title}</strong>
-                            <span>{result.source.filename}{result.source.pageStart ? ` · p. ${result.source.pageStart}${result.source.pageEnd && result.source.pageEnd !== result.source.pageStart ? `–${result.source.pageEnd}` : ""}` : result.source.chunkIndex !== null ? ` · chunk ${result.source.chunkIndex + 1}` : ""}</span>
-                          </div>
+                          <div className="source-metadata"><SourceLink source={result.source} onOpen={setPreviewSource} /></div>
                           <span className="match-score">{Math.round(result.semanticScore * 100)}% match</span>
                         </div>
                         {result.source.headingPath.length > 0 && <div className="result-heading-path">{result.source.headingPath.join(" / ")}</div>}
@@ -301,6 +258,8 @@ export default function Home() {
           </div>
         </div>
       </section>
+      <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} />
+      </div>
       {settingsOpen && <div className="settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
         <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
           <div className="settings-heading"><div><p className="settings-kicker">WORKSPACE PREFERENCES</p><h2 id="settings-title">AI model</h2></div><button className="settings-close" type="button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><Icon name="close" size={17} /></button></div>

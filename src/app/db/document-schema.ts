@@ -1,5 +1,20 @@
-import { integer, pgTable, text, timestamp, index } from "drizzle-orm/pg-core";
+import { customType, integer, pgTable, text, timestamp, index } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
+
+const bytea = customType<{ data: Buffer; driverData: unknown }>({
+  dataType: () => "bytea",
+  toDriver: (value) => value,
+  fromDriver: (value) => {
+    if (Buffer.isBuffer(value)) return value;
+    if (value instanceof Uint8Array) return Buffer.from(value);
+    if (typeof value === "string") {
+      const hex = value.startsWith("\\x") ? value.slice(2) : value;
+      if (/^(?:[0-9a-f]{2})*$/i.test(hex)) return Buffer.from(hex, "hex");
+      return Buffer.from(value, "base64");
+    }
+    throw new Error("The stored document file has an unsupported format.");
+  },
+});
 
 export const documents = pgTable(
   "documents",
@@ -11,6 +26,7 @@ export const documents = pgTable(
     title: text("title").notNull(),
     originalFilename: text("original_filename").notNull(),
     sourceUrl: text("source_url"),
+    sourceData: bytea("source_data"),
     pageCount: integer("page_count"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },

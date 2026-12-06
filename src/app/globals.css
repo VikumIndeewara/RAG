@@ -257,6 +257,46 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .source-metadata { display: grid; min-width: 0; gap: 3px; }
 .source-metadata strong { overflow: hidden; color: #4c5749; font-size: 10px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .source-metadata span { overflow: hidden; color: #9ba298; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.source-open-link { display: grid; min-width: 0; gap: 3px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
+.source-open-title { overflow: hidden; color: #4c5749; font-size: 10px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.source-open-meta { overflow: hidden; color: #9ba298; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.source-open-action { color: #63815b; font-size: 9px; font-weight: 600; }
+.source-open-link:hover .source-open-title { color: #395637; text-decoration: underline; text-underline-offset: 2px; }
+.chat-workspace { display: flex; min-width: 0; flex: 1; overflow: hidden; }
+.source-preview-panel { display: flex; width: min(45%, 640px); min-width: 350px; height: 100%; flex: 0 0 min(45%, 640px); flex-direction: column; overflow: hidden; border-left: 1px solid #e9ede7; background: #fff; animation: source-panel-in 180ms ease both; }
+.source-panel-header { display: flex; min-height: 91px; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 20px 20px 14px; border-bottom: 1px solid #edf0eb; }
+.source-panel-heading { min-width: 0; }
+.source-panel-eyebrow { color: #91a08b; font-size: 9px; font-weight: 700; letter-spacing: .14em; }
+.source-panel-heading h2 { overflow: hidden; margin: 5px 0 3px; color: #343b32; font-family: Georgia, "Times New Roman", serif; font-size: 20px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.source-panel-heading p { overflow: hidden; margin: 0; color: #8b9388; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.source-panel-close { display: grid; width: 30px; height: 30px; flex: 0 0 auto; place-items: center; border: 1px solid #e8ece5; border-radius: 7px; background: #fff; color: #737d70; cursor: pointer; font: 22px/1 Arial, sans-serif; }
+.source-panel-close:hover { background: #f5f7f3; color: #3f593b; }
+.source-panel-actions { display: flex; min-height: 49px; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid #edf0eb; }
+.source-download-button { display: inline-flex; min-height: 31px; align-items: center; padding: 0 11px; border: 1px solid #dce5d7; border-radius: 6px; background: #f8faf6; color: #526c4d; font-size: 10px; font-weight: 650; text-decoration: none; }
+.source-download-button:hover { border-color: #c4d4bd; background: #f0f5ed; }
+.source-preview-content { position: relative; min-height: 0; flex: 1; padding: 0; background: #f2f4f1; }
+.source-preview-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; transition: opacity 180ms ease; }
+.source-preview-frame.is-loading { opacity: .18; }
+.source-preview-loading { position: absolute; z-index: 1; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; background: rgb(248 250 247 / 82%); color: #657260; font-size: 11px; }
+.source-preview-spinner { width: 22px; height: 22px; border: 2px solid #dce5d7; border-top-color: #65805e; border-radius: 50%; animation: source-spin .8s linear infinite; }
+.pdf-preview-skeleton { position: absolute; z-index: 1; inset: 0; display: flex; flex-direction: column; gap: 12px; overflow: hidden; padding: 13px; background: #f0f2ef; }
+.pdf-skeleton-toolbar { display: flex; height: 34px; flex: 0 0 auto; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid #e5e8e2; border-radius: 6px; background: #fff; }
+.pdf-skeleton-toolbar i, .pdf-skeleton-page i { display: block; border-radius: 4px; background: linear-gradient(100deg, #ecefea 25%, #f7f8f6 45%, #ecefea 65%); background-size: 220% 100%; animation: pdf-skeleton-shimmer 1.3s ease-in-out infinite; }
+.pdf-skeleton-toolbar i { width: 18px; height: 15px; }
+.pdf-skeleton-toolbar span { flex: 1; }
+.pdf-skeleton-page { display: flex; width: min(100%, 520px); min-height: 0; flex: 1; flex-direction: column; gap: 12px; align-self: center; overflow: hidden; padding: 38px clamp(22px, 8%, 58px); border: 1px solid #e8ebe6; background: #fff; box-shadow: 0 3px 12px rgb(33 42 32 / 5%); }
+.pdf-skeleton-page i { width: 100%; height: 9px; flex: 0 0 auto; }
+.pdf-skeleton-page .pdf-skeleton-heading { width: 62%; height: 18px; margin: 3px 0 12px; }
+.pdf-skeleton-page .pdf-skeleton-short { width: 70%; }
+.pdf-skeleton-page .pdf-skeleton-equation { width: 58%; height: 38px; align-self: center; margin: 8px 0; }
+.pdf-skeleton-page .pdf-skeleton-subheading { width: 42%; height: 13px; margin: 12px 0 2px; }
+.source-preview-unavailable { display: grid; min-height: 100%; align-content: center; justify-items: center; padding: 32px; color: #5f6a5d; text-align: center; }
+.source-preview-unavailable strong { font-size: 13px; }
+.source-preview-unavailable p, .source-panel-note { max-width: 360px; color: #899287; font-size: 11px; line-height: 1.6; }
+.source-panel-note { margin: 0; padding: 9px 14px; border-top: 1px solid #edf0eb; }
+@keyframes source-panel-in { from { transform: translateX(18px); opacity: .7; } to { transform: translateX(0); opacity: 1; } }
+@keyframes source-spin { to { transform: rotate(360deg); } }
+@keyframes pdf-skeleton-shimmer { to { background-position: -220% 0; } }
 .match-score { flex: 0 0 auto; margin-left: auto; padding: 4px 6px; border-radius: 5px; background: #f3f7f1; color: #698064; font-size: 8px; font-weight: 650; }
 .result-heading-path { margin: 10px 0 0 36px; color: #8d9788; font-size: 9px; line-height: 1.5; }
 .retrieved-result .result-excerpt { max-width: none; margin: 9px 0 0 36px; color: #51594f; font-size: 11px; line-height: 1.7; white-space: pre-wrap; }
@@ -304,3 +344,5 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .sidebar-collapsed .header-menu { display: none; }
 @media (max-width: 760px) { .chat-sidebar { width: 218px; flex-basis: 218px; } .chat-header { padding: 0 19px; } .chat-content { padding-right: 18px; padding-left: 18px; } .composer-wrap { right: 18px; left: 18px; width: min(calc(100% - 36px), 690px); } .resource-search kbd { display: none; } }
 @media (max-width: 580px) { .chat-sidebar { width: 62px; flex-basis: 62px; align-items: center; padding: 16px 7px 10px; } .sidebar-brand-row { width: 100%; flex-direction: column; gap: 11px; padding: 0 0 18px; } .chat-brand { justify-content: center; } .brand-word, .new-chat-button span, .new-chat-button kbd, .sidebar-label, .nav-item span, .empty-history, .footer-brand, .footer-plan { display: none; } .new-chat-button { justify-content: center; padding: 0; } .nav-item { justify-content: center; padding: 0; } .sidebar-footer { justify-content: center; padding-right: 0; padding-left: 0; } .sidebar-top, .sidebar-bottom { width: 100%; } .sidebar-toggle { display: none; } .chat-header { height: 62px; flex-basis: 62px; padding: 0 13px; } .header-left { gap: 2px; } .header-menu { display: grid !important; margin-left: -8px; } .breadcrumb { gap: 6px; font-size: 10px; } .header-actions { gap: 8px; } .resource-search { width: 33px; justify-content: center; padding: 0; } .resource-search span, .header-divider, .account-name, .account-more { display: none; } .auth-actions { gap: 9px; } .signup-button { height: 32px; padding: 0 9px; } .login-link { font-size: 10px; } .welcome-block { margin-top: -66px; } .welcome-block h1 { font-size: 39px; } .welcome-subtitle { max-width: 300px; margin-right: auto; margin-left: auto; font-size: 11px; } .suggestion-row { gap: 6px; margin-top: 21px; } .suggestion-row button { gap: 7px; padding: 8px; font-size: 9px; } .chat-content { padding: 27px 13px 20px; } .composer-wrap { right: 13px; bottom: 16px; left: 13px; width: calc(100% - 26px); } .composer { padding: 11px 11px 8px; } .composer-hint { display: none; } .composer-caption { font-size: 8px; } }
+@media (max-width: 900px) { .source-preview-panel { width: 46%; min-width: 310px; flex-basis: 46%; } }
+@media (max-width: 700px) { .chat-app.source-preview-open .chat-sidebar { display: none; } .source-preview-panel { width: 48%; min-width: 0; flex-basis: 48%; } .source-panel-header { gap: 8px; padding-right: 11px; padding-left: 12px; } .source-panel-actions { padding-right: 10px; padding-left: 10px; } }

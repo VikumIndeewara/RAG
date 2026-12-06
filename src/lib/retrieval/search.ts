@@ -16,6 +16,8 @@ export type RetrievedChunk = {
     documentId: string;
     title: string;
     filename: string;
+    sourceUrl: string | null;
+    hasSourceFile: boolean;
     chunkIndex: number | null;
     pageStart: number | null;
     pageEnd: number | null;
@@ -32,6 +34,8 @@ type SearchRow = {
   document_id: string;
   title: string;
   original_filename: string;
+  source_url: string | null;
+  has_source_file: boolean;
   start_position: number | null;
   page_start: number | null;
   page_end: number | null;
@@ -93,6 +97,8 @@ export async function searchRelevantChunks({
              d.id AS document_id,
              d.title,
              d.original_filename,
+             d.source_url,
+             (d.source_data IS NOT NULL) AS has_source_file,
              c.start_position,
              c.page_start,
              c.page_end,
@@ -112,7 +118,8 @@ export async function searchRelevantChunks({
              WHEN max_lexical_score > 0 THEN lexical_score / max_lexical_score
              ELSE 0
            END) AS relevance_score,
-           document_id, title, original_filename, page_start, page_end, heading_path
+           document_id, title, original_filename, source_url, has_source_file,
+           page_start, page_end, heading_path
     FROM normalized
     WHERE semantic_score >= ${threshold}
     ORDER BY relevance_score DESC, semantic_score DESC, id
@@ -129,6 +136,8 @@ export async function searchRelevantChunks({
       documentId: row.document_id,
       title: row.title,
       filename: row.original_filename,
+      sourceUrl: row.source_url,
+      hasSourceFile: row.has_source_file,
       chunkIndex: row.start_position,
       pageStart: row.page_start,
       pageEnd: row.page_end,

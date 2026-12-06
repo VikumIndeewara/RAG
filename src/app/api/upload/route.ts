@@ -95,6 +95,7 @@ export async function POST(request: Request) {
       userId: session.user.id,
       title: file.name.replace(/\.pdf$/i, ""),
       originalFilename: file.name,
+      sourceData: Buffer.from(await file.arrayBuffer()),
       pageCount: documentPageCount,
     });
     for (let start = 0; start < rows.length; start += 50) {

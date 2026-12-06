@@ -24,10 +24,10 @@ fields needed to scope retrieval and locate passages are:
 - Chunk: owner/document IDs, `start_position` as the chunk index, page start/end, heading path, text, and
   embedding.
 
-The existing upload flow does not store the original PDF in object storage. Search
-results therefore point to the original by filename and page/heading location;
-`documents.source_url` is reserved for a future storage URL. To make results open
-the original file directly, add private object storage and populate that URL (or a
-storage key) during upload. Existing chunks have no owner or source metadata and
-are intentionally excluded from user-scoped retrieval until their documents are
-re-uploaded or otherwise mapped to an owner and source.
+New PDF uploads keep the original file in the owner-scoped `documents.source_data`
+column. The authenticated `/api/documents/[documentId]/file` route supports inline
+PDF preview, byte-range reads, and downloads. Existing documents created before
+this column was added have no stored original; re-upload them to enable preview
+and download. `documents.source_url` can point to a web source, which the chat
+preview panel opens in an iframe when that URL is available. Existing chunks with
+no owner or source metadata remain excluded from user-scoped retrieval.
