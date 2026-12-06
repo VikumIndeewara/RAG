@@ -19,7 +19,17 @@
 .nav-item svg { flex: 0 0 auto; }
 .recent-label { margin-top: 27px; }
 .empty-history { display: flex; align-items: flex-start; gap: 10px; padding: 6px 10px; color: #a0a59f; font-size: 10px; line-height: 1.6; }
+.history-error { display: grid; gap: 7px; color: #9a6c61; }
+.history-error button { justify-self: start; padding: 4px 7px; border: 1px solid #eadbd6; border-radius: 5px; background: #fff; color: #80584e; cursor: pointer; font: inherit; }
 .history-line { width: 14px; height: 14px; margin-top: 1px; border: 1px solid #dfe3dc; border-radius: 4px; }
+.conversation-list { display: grid; max-height: min(48vh, 420px); gap: 3px; overflow-y: auto; }
+.conversation-item { display: flex; width: 100%; min-height: 36px; align-items: center; gap: 9px; overflow: hidden; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: #737a72; cursor: pointer; font: inherit; font-size: 11px; text-align: left; }
+.conversation-item:hover, .conversation-item.selected { background: #f0f2ed; color: #4b5e4a; }
+.conversation-item.selected { font-weight: 600; }
+.conversation-item svg { flex: 0 0 auto; }
+.conversation-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-loading { display: flex; align-items: center; gap: 9px; margin-bottom: 90px; color: #899287; font-size: 11px; }
+.conversation-loading .loading-orb { width: 16px; height: 16px; }
 .sidebar-bottom { display: grid; gap: 2px; }
 .sidebar-footer { display: flex; min-height: 48px; align-items: center; gap: 9px; margin-top: 13px; padding: 10px 7px 0; border-top: 1px solid #eceeea; }
 .footer-avatar, .account-avatar, .message-avatar { display: grid; flex: 0 0 auto; place-items: center; border-radius: 50%; background: #e8ede5; color: #556d54; font-family: Georgia, serif; font-weight: 600; }
@@ -225,6 +235,9 @@
 .sidebar-collapsed .sidebar-brand-row { width: 100%; flex-direction: column; gap: 13px; padding: 0 0 23px; }
 .sidebar-collapsed .chat-brand { justify-content: center; }
 .sidebar-collapsed .brand-word, .sidebar-collapsed .new-chat-button span, .sidebar-collapsed .new-chat-button kbd, .sidebar-collapsed .sidebar-label, .sidebar-collapsed .nav-item span, .sidebar-collapsed .empty-history, .sidebar-collapsed .footer-brand, .sidebar-collapsed .footer-plan { display: none; }
+.sidebar-collapsed .conversation-list { width: 100%; }
+.sidebar-collapsed .conversation-item { justify-content: center; padding: 0; }
+.sidebar-collapsed .conversation-item span { display: none; }
 .sidebar-collapsed .new-chat-button { justify-content: center; padding: 0; }
 .sidebar-collapsed .nav-item { justify-content: center; padding: 0; }
 .sidebar-collapsed .sidebar-footer { justify-content: center; padding-right: 0; padding-left: 0; }

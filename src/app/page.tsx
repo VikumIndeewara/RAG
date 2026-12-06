@@ -3,7 +3,7 @@
 import "./chat.css";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { authClient } from "@/lib/auth-client";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
@@ -46,13 +46,32 @@ type SearchResult = {
 };
 type Citation = SearchResult["source"] & { citationId: string };
 type AvailableModel = { id: string; name: string };
-type ChatMessage = { id: number; role: "user" | "assistant"; text: string; results?: SearchResult[]; citations?: Citation[]; model?: string };
+type ChatMessage = { id: string | number; role: "user" | "assistant"; text: string; results?: SearchResult[]; citations?: Citation[]; model?: string };
+type ConversationSummary = { id: string; topic: string; updatedAt: string };
+
+async function readJson<T>(response: Response): Promise<T> {
+  const body = await response.text();
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    const message = body.trim() && !body.trim().startsWith("<")
+      ? body.slice(0, 240)
+      : `The server returned an empty or invalid response (HTTP ${response.status}).`;
+    throw new Error(message);
+  }
+}
 
 export default function Home() {
   const { data: session, isPending } = authClient.useSession();
   const [collapsed, setCollapsed] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [activeTopic, setActiveTopic] = useState("");
+  const [loadingConversation, setLoadingConversation] = useState(false);
   const [attached, setAttached] = useState<string[]>([]);
   const [notice, setNotice] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -65,7 +84,42 @@ export default function Home() {
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const chatViewVersion = useRef(0);
+  const historyRequestVersion = useRef(0);
   const user = session?.user;
+  const userId = user?.id;
+
+  const refreshConversations = useCallback(async () => {
+    if (!userId) return;
+    const requestVersion = ++historyRequestVersion.current;
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const response = await fetch("/api/chat/conversations", { cache: "no-store" });
+      const payload = await readJson<{ conversations?: ConversationSummary[]; error?: string }>(response);
+      if (!response.ok) throw new Error(payload.error ?? "Could not load conversations.");
+      if (historyRequestVersion.current === requestVersion) setConversations(payload.conversations ?? []);
+    } catch (error) {
+      if (historyRequestVersion.current === requestVersion) setHistoryError(error instanceof Error ? error.message : "Could not load conversations.");
+    } finally {
+      if (historyRequestVersion.current === requestVersion) setHistoryLoading(false);
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId) {
+      historyRequestVersion.current += 1;
+      setConversations([]);
+      setHistoryError("");
+      setHistoryLoading(false);
+      return;
+    }
+    if (isPending) return;
+    void refreshConversations();
+    const refreshOnFocus = () => { void refreshConversations(); };
+    window.addEventListener("focus", refreshOnFocus);
+    return () => window.removeEventListener("focus", refreshOnFocus);
+  }, [userId, isPending, refreshConversations]);
 
   useEffect(() => {
     const savedModel = window.localStorage.getItem("ragapp:ai-model");
@@ -79,7 +133,7 @@ export default function Home() {
     setModelError("");
     try {
       const response = await fetch("/api/chat/models", { cache: "no-store" });
-      const payload = await response.json() as { models?: AvailableModel[]; defaultModel?: string | null; error?: string };
+      const payload = await readJson<{ models?: AvailableModel[]; defaultModel?: string | null; error?: string }>(response);
       if (!response.ok) throw new Error(payload.error ?? "Could not load AI models.");
       const models = payload.models ?? [];
       setAvailableModels(models);
@@ -100,12 +154,46 @@ export default function Home() {
   }
 
   function startNewChat() {
+    chatViewVersion.current += 1;
+    setIsSearching(false);
+    setLoadingConversation(false);
     setMessages([]);
+    setActiveConversationId(null);
+    setActiveTopic("");
     setPreviewSource(null);
     setPrompt("");
     setAttached([]);
     setNotice("");
     inputRef.current?.focus();
+  }
+
+  async function openConversation(conversation: ConversationSummary) {
+    const requestViewVersion = ++chatViewVersion.current;
+    setIsSearching(false);
+    setLoadingConversation(true);
+    setNotice("");
+    try {
+      const response = await fetch(`/api/chat/conversations/${encodeURIComponent(conversation.id)}`, { cache: "no-store" });
+      const payload = await readJson<{ conversation?: { id: string; topic: string }; messages?: Array<{ id: string; role: string; text: string; model: string | null; metadata?: { results?: SearchResult[]; citations?: Citation[] } | null }>; error?: string }>(response);
+      if (!response.ok) throw new Error(payload.error ?? "Could not load this conversation.");
+      if (chatViewVersion.current === requestViewVersion) {
+        setActiveConversationId(payload.conversation!.id);
+        setActiveTopic(payload.conversation!.topic);
+        setMessages((payload.messages ?? []).filter((message) => message.role === "user" || message.role === "assistant").map((message) => ({
+          id: message.id,
+          role: message.role as "user" | "assistant",
+          text: message.text,
+          model: message.model ?? undefined,
+          results: message.metadata?.results,
+          citations: message.metadata?.citations,
+        })));
+        setPreviewSource(null);
+      }
+    } catch (error) {
+      if (chatViewVersion.current === requestViewVersion) setNotice(error instanceof Error ? error.message : "Could not load this conversation.");
+    } finally {
+      if (chatViewVersion.current === requestViewVersion) setLoadingConversation(false);
+    }
   }
 
   async function submitPrompt(event: FormEvent<HTMLFormElement>) {
@@ -116,6 +204,7 @@ export default function Home() {
       return;
     }
     const attachmentText = attached.length ? `\n\nAttached: ${attached.join(", ")}` : "";
+    const requestViewVersion = chatViewVersion.current;
     const messageId = Date.now();
     setMessages((previous) => [...previous, { id: messageId, role: "user", text: `${text}${attachmentText}` }]);
     setPrompt("");
@@ -126,27 +215,34 @@ export default function Home() {
       const response = await fetch("/api/chat/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query: text, model: selectedModel || undefined }),
+        body: JSON.stringify({ query: text, model: selectedModel || undefined, conversationId: activeConversationId || undefined }),
       });
-      const payload = await response.json() as { results?: SearchResult[]; answer?: string; citations?: Citation[]; model?: string; error?: string };
+      const payload = await readJson<{ results?: SearchResult[]; answer?: string; citations?: Citation[]; model?: string; conversationId?: string; error?: string }>(response);
+      if (payload.conversationId) {
+        if (chatViewVersion.current === requestViewVersion) {
+          setActiveConversationId(payload.conversationId);
+          setActiveTopic((topic) => topic || text.slice(0, 120));
+        }
+        void refreshConversations();
+      }
       if (!response.ok) throw new Error(payload.error ?? "Resource search failed.");
       const results = payload.results ?? [];
-      setMessages((previous) => [...previous, {
-        id: messageId + 1,
-        role: "assistant",
-        text: payload.answer ?? (results.length ? "I couldn't generate an answer from the retrieved notes." : "No relevant material found in your resources."),
-        results,
-        citations: payload.citations ?? [],
-        model: payload.model,
-      }]);
+      if (chatViewVersion.current === requestViewVersion) setMessages((previous) => [...previous, {
+          id: messageId + 1,
+          role: "assistant",
+          text: payload.answer ?? (results.length ? "I couldn't generate an answer from the retrieved notes." : "No relevant material found in your resources."),
+          results,
+          citations: payload.citations ?? [],
+          model: payload.model,
+        }]);
     } catch (error) {
-      setMessages((previous) => [...previous, {
-        id: messageId + 1,
-        role: "assistant",
-        text: error instanceof Error ? error.message : "Resource search is temporarily unavailable.",
-      }]);
+      if (chatViewVersion.current === requestViewVersion) setMessages((previous) => [...previous, {
+          id: messageId + 1,
+          role: "assistant",
+          text: error instanceof Error ? error.message : "Resource search is temporarily unavailable.",
+        }]);
     } finally {
-      setIsSearching(false);
+      if (chatViewVersion.current === requestViewVersion) setIsSearching(false);
     }
   }
 
@@ -167,7 +263,7 @@ export default function Home() {
           <div className="sidebar-label">YOUR SPACE</div>
           <button className="nav-item current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button>
           <div className="sidebar-label recent-label">RECENT</div>
-          <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>
+          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <button key={conversation.id} className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
         </div>
         <div className="sidebar-bottom">
           <Link className="nav-item" href="/upload" title="Search resources"><Icon name="book" /><span>My resources</span></Link>
@@ -181,7 +277,7 @@ export default function Home() {
         <header className="chat-header">
           <div className="header-left">
             {collapsed && <button className="icon-button header-menu" type="button" onClick={() => setCollapsed(false)} aria-label="Expand sidebar"><Icon name="menu" /></button>}
-            <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={14} /><strong>New chat</strong></div>
+            <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={14} /><strong>{activeTopic || "New chat"}</strong></div>
           </div>
           <div className="header-actions">
             <Link className="resource-search" href="/upload"><Icon name="search" size={16} /><span>Search resources</span><kbd>⌘ K</kbd></Link>
@@ -204,7 +300,7 @@ export default function Home() {
         </header>
 
         <div className={`chat-content${messages.length ? " has-messages" : ""}`}>
-          {messages.length === 0 ? (
+          {loadingConversation ? <div className="conversation-loading" role="status"><span className="loading-orb" /> Loading conversation…</div> : messages.length === 0 ? (
             <div className="welcome-block">
               <div className="welcome-spark"><Icon name="spark" size={19} /></div>
               <p className="welcome-eyebrow">YOUR KNOWLEDGE, IN CONVERSATION</p>
@@ -252,8 +348,8 @@ export default function Home() {
             {notice && <div className="chat-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
             <form className="composer" onSubmit={submitPrompt}>
               {attached.length > 0 && <div className="attachment-list">{attached.map((file, index) => <span className="attachment-chip" key={`${file}-${index}`}>{file}<button type="button" aria-label={`Remove ${file}`} onClick={() => setAttached((items) => items.filter((_, i) => i !== index))}><Icon name="close" size={12} /></button></span>)}</div>}
-              <textarea ref={inputRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={2} aria-label="Message RagApp" placeholder="Ask anything about your resources..." />
-              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" multiple onChange={(event) => handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add files" title="Add files" onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">Enter to send</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
+              <textarea ref={inputRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={2} aria-label="Message RagApp" placeholder="Ask anything about your resources..." disabled={loadingConversation} />
+              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" multiple onChange={(event) => handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add files" title="Add files" onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">Enter to send</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
             </form>
             <p className="composer-caption">RagApp can make mistakes. Check important information against your sources.</p>
           </div>
