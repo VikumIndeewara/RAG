@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { db } from "@/app/db/db";
@@ -22,6 +23,17 @@ export async function POST(request: Request) {
   const uploadIssue = getUploadFileIssue(file);
   if (uploadIssue) {
     return Response.json({ error: uploadIssue.error }, { status: uploadIssue.status });
+  }
+
+  const sourceData = Buffer.from(await file.arrayBuffer());
+  const contentHash = createHash("sha256").update(sourceData).digest("hex");
+  const [existingDocument] = await db
+    .select({ id: documents.id })
+    .from(documents)
+    .where(and(eq(documents.userId, session.user.id), eq(documents.contentHash, contentHash)))
+    .limit(1);
+  if (existingDocument) {
+    return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
   }
 
   const processorForm = new FormData();
@@ -95,13 +107,17 @@ export async function POST(request: Request) {
       userId: session.user.id,
       title: file.name.replace(/\.pdf$/i, ""),
       originalFilename: file.name,
-      sourceData: Buffer.from(await file.arrayBuffer()),
+      sourceData,
+      contentHash,
       pageCount: documentPageCount,
     });
     for (let start = 0; start < rows.length; start += 50) {
       await db.insert(chunks).values(rows.slice(start, start + 50));
     }
   } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
+    }
     console.error(
       "Failed to save uploaded document chunks:",
       error instanceof Error ? { name: error.name, message: error.message } : "Unknown database error",

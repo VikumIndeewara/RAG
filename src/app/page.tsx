@@ -1,5 +1,6 @@
 "use client";
 
+import "./chat.css";
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";

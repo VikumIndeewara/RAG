@@ -1,4 +1,4 @@
-import { customType, integer, pgTable, text, timestamp, index } from "drizzle-orm/pg-core";
+import { customType, integer, pgTable, text, timestamp, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { user } from "./auth-schema";
 
 const bytea = customType<{ data: Buffer; driverData: unknown }>({
@@ -27,8 +27,12 @@ export const documents = pgTable(
     originalFilename: text("original_filename").notNull(),
     sourceUrl: text("source_url"),
     sourceData: bytea("source_data"),
+    contentHash: text("content_hash"),
     pageCount: integer("page_count"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
-  (table) => [index("documents_user_id_idx").on(table.userId)],
+  (table) => [
+    index("documents_user_id_idx").on(table.userId),
+    uniqueIndex("documents_user_content_hash_unique").on(table.userId, table.contentHash),
+  ],
 );
