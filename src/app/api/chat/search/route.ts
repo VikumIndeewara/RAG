@@ -1,7 +1,17 @@
 import { headers } from "next/headers";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { db } from "@/app/db/db";
+import { conversationMessages, conversations } from "@/app/db/conversation-schema";
+import { chatAttachments } from "@/app/db/chat-attachment-schema";
 import { auth } from "@/lib/auth";
 import { DEFAULT_RELEVANCE_THRESHOLD, searchRelevantChunks } from "@/lib/retrieval/search";
 import { answerFromRetrievedChunks } from "@/lib/ai/answer";
+import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
+import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
+import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
+
+export const maxDuration = 300;
 
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -22,14 +32,93 @@ export async function POST(request: Request) {
   if ("model" in payload && payload.model !== undefined && (typeof payload.model !== "string" || payload.model.length > 200)) {
     return Response.json({ error: "Choose a valid AI model." }, { status: 400 });
   }
+  let attachmentIds: string[] = [];
+  if ("attachmentIds" in payload && payload.attachmentIds !== undefined) {
+    if (!Array.isArray(payload.attachmentIds) || payload.attachmentIds.length > 5 || !payload.attachmentIds.every((id) => typeof id === "string" && id.length <= 200)) {
+      return Response.json({ error: "Attach up to five valid PDF files to a message." }, { status: 400 });
+    }
+    attachmentIds = Array.from(new Set(payload.attachmentIds));
+  }
+
+  const query = payload.query.trim();
+  const model = "model" in payload && typeof payload.model === "string" ? payload.model : undefined;
+  let conversationId = "conversationId" in payload && typeof payload.conversationId === "string" ? payload.conversationId : "";
+  const selectedAttachments = attachmentIds.length
+    ? await db.select({ id: chatAttachments.id, conversationId: chatAttachments.conversationId, filename: chatAttachments.filename })
+      .from(chatAttachments)
+      .where(and(eq(chatAttachments.userId, session.user.id), inArray(chatAttachments.id, attachmentIds)))
+    : [];
+  if (selectedAttachments.length !== attachmentIds.length) {
+    return Response.json({ error: "One or more selected attachments could not be found." }, { status: 404 });
+  }
+  if (selectedAttachments.some((attachment) => attachment.conversationId && attachment.conversationId !== conversationId)) {
+    return Response.json({ error: "A selected PDF belongs to a different conversation." }, { status: 409 });
+  }
+
+  const now = new Date();
+  let savedConversationAttachments: Array<{ id: string; mimeType: string; filename: string; imageData: Buffer | null }> = [];
+  if (conversationId) {
+    const [ownedConversation] = await db.select({ id: conversations.id }).from(conversations)
+      .where(and(eq(conversations.id, conversationId), eq(conversations.userId, session.user.id))).limit(1);
+    if (!ownedConversation) return Response.json({ error: "Conversation not found." }, { status: 404 });
+    const existingAttachmentIds = await db.select({ id: chatAttachments.id }).from(chatAttachments)
+      .where(and(eq(chatAttachments.userId, session.user.id), eq(chatAttachments.conversationId, conversationId)));
+    const newlyAttachedCount = selectedAttachments.filter((attachment) => !attachment.conversationId).length;
+    if (existingAttachmentIds.length + newlyAttachedCount > 5) {
+      return Response.json({ error: "A conversation can use up to five attached PDFs." }, { status: 400 });
+    }
+  } else {
+    conversationId = randomUUID();
+    await db.insert(conversations).values({ id: conversationId, userId: session.user.id, topic: query.slice(0, 120), createdAt: now, updatedAt: now });
+  }
+  if (attachmentIds.length) {
+    await db.update(chatAttachments).set({ conversationId }).where(and(
+      eq(chatAttachments.userId, session.user.id), inArray(chatAttachments.id, attachmentIds), isNull(chatAttachments.conversationId),
+    ));
+  }
+  savedConversationAttachments = await db.select({ id: chatAttachments.id, mimeType: chatAttachments.mimeType, filename: chatAttachments.filename, imageData: chatAttachments.imageData }).from(chatAttachments)
+    .where(and(eq(chatAttachments.userId, session.user.id), eq(chatAttachments.conversationId, conversationId)));
+  const conversationMemory = await getShortTermConversationMemory(conversationId, model);
+  const attachedFileNames = selectedAttachments.map(({ filename }) => filename);
+  await db.insert(conversationMessages).values({
+    id: randomUUID(), conversationId, role: "user",
+    content: `${query}${attachedFileNames.length ? `\n\nAttached: ${attachedFileNames.join(", ")}` : ""}`,
+    createdAt: now,
+  });
+  await db.update(conversations).set({ updatedAt: now }).where(eq(conversations.id, conversationId));
+
+  async function saveAnswer(
+    answer: string,
+    model: string | null = null,
+    metadata: { results: unknown[]; citations: unknown[] } = { results: [], citations: [] },
+  ) {
+    await db.insert(conversationMessages).values({ id: randomUUID(), conversationId, role: "assistant", content: answer, model, metadata, createdAt: new Date() });
+    await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId));
+  }
 
   let stage: "retrieval" | "answer generation" = "retrieval";
   try {
-    const results = await searchRelevantChunks({ userId: session.user.id, query: payload.query });
-    if (!results.length) {
+    const standaloneQuestion = await toStandaloneQuestion({
+      question: query,
+      summary: conversationMemory.summary,
+      memory: conversationMemory.messages,
+      requestedModel: model,
+    });
+    const pdfAttachmentIds = savedConversationAttachments.filter((attachment) => attachment.mimeType === "application/pdf").map(({ id }) => id);
+    const imageAttachments = savedConversationAttachments.filter((attachment) => attachment.mimeType.startsWith("image/") && attachment.imageData)
+      .map((attachment) => ({ filename: attachment.filename, mimeType: attachment.mimeType, data: attachment.imageData! }));
+    const [results, attachmentPassages] = await Promise.all([
+      searchRelevantChunks({ userId: session.user.id, query: standaloneQuestion, limit: savedConversationAttachments.length ? 5 : undefined }),
+      searchChatAttachmentChunks({ userId: session.user.id, attachmentIds: pdfAttachmentIds, query: standaloneQuestion }),
+    ]);
+    const attachmentContext = formatChatAttachmentContext(attachmentPassages);
+    if (!results.length && !attachmentPassages.length && !imageAttachments.length) {
+      const answer = "No relevant material found in your resources.";
+      await saveAnswer(answer);
       return Response.json({
+        conversationId,
         results,
-        answer: "No relevant material found in your resources.",
+        answer,
         citations: [],
         noRelevantMaterial: true,
         relevanceThreshold: DEFAULT_RELEVANCE_THRESHOLD,
@@ -37,17 +126,24 @@ export async function POST(request: Request) {
     }
     stage = "answer generation";
     const groundedAnswer = await answerFromRetrievedChunks({
-      query: payload.query,
+      query,
+      standaloneQuestion,
       chunks: results,
-      requestedModel: "model" in payload && typeof payload.model === "string" ? payload.model : undefined,
+      attachmentContext,
+      imageAttachments,
+      conversationSummary: conversationMemory.summary,
+      conversationHistory: conversationMemory.messages,
+      requestedModel: model,
     });
+    await saveAnswer(groundedAnswer.answer, groundedAnswer.model, { results, citations: groundedAnswer.citations });
     return Response.json({
+      conversationId,
       results,
       answer: groundedAnswer.answer,
       citations: groundedAnswer.citations,
       model: groundedAnswer.model,
       relevanceThreshold: DEFAULT_RELEVANCE_THRESHOLD,
-      noRelevantMaterial: results.length === 0,
+      noRelevantMaterial: results.length === 0 && attachmentPassages.length === 0 && imageAttachments.length === 0,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
@@ -63,6 +159,6 @@ export async function POST(request: Request) {
       : stage === "retrieval"
         ? "Resource retrieval failed. Check the embedding service and database connection."
         : "AI answer generation failed. Check the chat provider response in the server log.";
-    return Response.json({ error: errorMessage }, { status: 503 });
+    return Response.json({ conversationId, error: errorMessage }, { status: 503 });
   }
 }
