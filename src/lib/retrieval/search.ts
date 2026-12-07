@@ -3,7 +3,7 @@ import { db } from "@/app/db/db";
 import { embedText } from "./embedding";
 
 export const DEFAULT_RELEVANCE_THRESHOLD = 0.40;
-const CANDIDATE_LIMIT = 40;
+const CANDIDATE_LIMIT = 100;
 const DEFAULT_RESULT_LIMIT = 15;
 
 export type RetrievedChunk = {
@@ -60,7 +60,7 @@ export async function searchRelevantChunks({
   if (!normalizedQuery) return [];
   const embedding = await embedText(normalizedQuery);
   const vectorLiteral = `[${embedding.join(",")}]`;
-  const safeLimit = Math.max(1, Math.min(Math.trunc(limit), 20));
+  const safeLimit = Math.max(1, Math.min(Math.trunc(limit), 50));
   const threshold = Math.max(0, Math.min(relevanceThreshold, 1));
 
   const result = await db.execute(sql`

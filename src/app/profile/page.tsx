@@ -4,6 +4,11 @@ import Image from "next/image";
 import Link from "next/link";
 import { authClient } from "@/lib/auth-client";
 
+async function signOutAndRefresh() {
+  await authClient.signOut();
+  window.location.reload();
+}
+
 export default function ProfilePage() {
   const { data: session, isPending } = authClient.useSession();
   const user = session?.user;
@@ -25,7 +30,7 @@ export default function ProfilePage() {
             <h1 id="profile-heading">{user.name || "Your profile"}</h1>
             <p className="card-description">Your RagApp account details.</p>
             <div className="profile-details"><span className="profile-label">EMAIL ADDRESS</span><span className="profile-email">{user.email}</span></div>
-            <button className="profile-signout" type="button" onClick={() => void authClient.signOut()}>Sign out</button>
+            <button className="profile-signout" type="button" onClick={() => void signOutAndRefresh()}>Sign out</button>
           </div>
         ) : (
           <div className="profile-page-content"><p className="eyebrow">ACCOUNT</p><h1 id="profile-heading">Sign in to view your profile.</h1><p className="card-description">Your profile details will appear here after you sign in.</p><Link className="workspace-link" href="/auth">Log in or sign up <span aria-hidden="true">↗</span></Link></div>

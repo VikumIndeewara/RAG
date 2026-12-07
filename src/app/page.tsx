@@ -61,6 +61,11 @@ async function readJson<T>(response: Response): Promise<T> {
   }
 }
 
+async function signOutAndRefresh() {
+  await authClient.signOut();
+  window.location.reload();
+}
+
 export default function Home() {
   const { data: session, isPending } = authClient.useSession();
   const [collapsed, setCollapsed] = useState(false);
@@ -280,7 +285,7 @@ export default function Home() {
             <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={14} /><strong>{activeTopic || "New chat"}</strong></div>
           </div>
           <div className="header-actions">
-            <Link className="resource-search" href="/upload"><Icon name="search" size={16} /><span>Search resources</span><kbd>⌘ K</kbd></Link>
+            <Link className="resource-search" href="/resources/search"><Icon name="search" size={16} /><span>Search resources</span><kbd>⌘ K</kbd></Link>
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
               <div className="account-pill">
@@ -291,7 +296,7 @@ export default function Home() {
                   {accountMenuOpen && <div className="account-menu" role="menu">
                     <div className="account-menu-user"><span>{user.name || "Your account"}</span><small>{user.email}</small></div>
                     <Link href="/profile" className="account-menu-item" role="menuitem" onClick={() => setAccountMenuOpen(false)}><span className="menu-profile-icon">{user.name?.trim().charAt(0).toUpperCase() || "U"}</span>Go to profile</Link>
-                    <button className="account-menu-item signout-item" role="menuitem" type="button" onClick={() => void authClient.signOut()}><Icon name="arrow" size={15} />Sign out</button>
+                    <button className="account-menu-item signout-item" role="menuitem" type="button" onClick={() => void signOutAndRefresh()}><Icon name="arrow" size={15} />Sign out</button>
                   </div>}
                 </div>
               </div>
