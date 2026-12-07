@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { ThemeToggle } from "@/components/theme-provider";
+import { BrandLogo } from "@/components/brand-logo";
 
 type UploadState = "idle" | "uploading" | "processing" | "success" | "error";
 
@@ -81,8 +83,8 @@ export default function UploadPage() {
   return (
     <main className="login-shell upload-shell">
       <header className="site-header">
-        <Link className="brand" href="/" aria-label="RagApp home"><span className="brand-mark" aria-hidden="true">r</span><span>ragapp</span></Link>
-        <span className="header-note">Your workspace, together.</span>
+        <Link className="brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span>SOR Study Assistant</span></Link>
+        <div className="site-header-actions"><span className="header-note">Your workspace, together.</span><ThemeToggle /></div>
       </header>
 
       <section className="upload-card" aria-labelledby="upload-heading">
@@ -137,7 +139,7 @@ export default function UploadPage() {
         )}
       </section>
 
-      <footer className="site-footer"><span>RagApp</span><span className="footer-status"><span className="status-dot" /> Private workspace</span></footer>
+      <footer className="site-footer"><span>SOR Study Assistant</span><span className="footer-status"><span className="status-dot" /> Private workspace</span></footer>
     </main>
   );
 }

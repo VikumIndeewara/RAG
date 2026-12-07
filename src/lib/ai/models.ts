@@ -3,13 +3,18 @@ import { serverEnv } from "@/data/serverenv";
 export type AvailableModel = { id: string; name: string };
 export const PRIMARY_MODEL = "openai/gpt-oss-120b";
 export const FALLBACK_MODEL = "gemini-3.8-flash";
+const GROQ_VISION_MODELS = new Set(["qwen/qwen3.8-27b", "meta-models/muse-spark-open"]);
+
+export function groqModelSupportsImages(model: string) {
+  return GROQ_VISION_MODELS.has(model);
+}
 
 export function getDefaultModel() {
   return PRIMARY_MODEL;
 }
 
 export async function getAvailableModels(): Promise<AvailableModel[]> {
-  return [{ id: PRIMARY_MODEL, name: "GPT-OSS 120B (Groq, primary)" }];
+  return [{ id: PRIMARY_MODEL, name: `${PRIMARY_MODEL} (Groq, primary)` }];
 }
 
 export async function resolveModel(requestedModel?: string): Promise<string> {

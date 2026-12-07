@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { ThemeToggle } from "@/components/theme-provider";
+import { BrandLogo } from "@/components/brand-logo";
 
 type Provider = "google" | "github";
 
@@ -37,16 +39,16 @@ export default function AuthPage() {
   return (
     <main className="login-shell">
       <header className="site-header">
-        <Link className="brand" href="/"><span className="brand-mark" aria-hidden="true">r</span><span>ragapp</span></Link>
-        <Link className="auth-back-link" href="/">Back to chat</Link>
+        <Link className="brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span>SOR Study Assistant</span></Link>
+        <div className="site-header-actions"><Link className="auth-back-link" href="/">Back to chat</Link><ThemeToggle /></div>
       </header>
       <section className="auth-card" aria-labelledby="auth-heading">
         <div className="card-kicker"><span className="status-dot" /> ACCOUNT ACCESS</div>
         {isPending ? <div className="session-loading" role="status" aria-label="Checking your session"><span className="loading-orb" /></div> : session?.user ? (
-          <div className="signed-in-view"><p className="eyebrow">YOU’RE ALREADY SIGNED IN</p><h1 id="auth-heading">Welcome back.</h1><p className="card-description">Your RagApp workspace is ready.</p><Link className="workspace-link" href="/">Go to your workspace <span aria-hidden="true">↗</span></Link></div>
+          <div className="signed-in-view"><p className="eyebrow">YOU’RE ALREADY SIGNED IN</p><h1 id="auth-heading">Welcome back.</h1><p className="card-description">Your SOR Study Assistant workspace is ready.</p><Link className="workspace-link" href="/">Go to your workspace <span aria-hidden="true">↗</span></Link></div>
         ) : <>
           <p className="eyebrow">YOUR KNOWLEDGE, IN CONVERSATION</p>
-          <h1 id="auth-heading">Welcome to RagApp.</h1>
+          <h1 id="auth-heading">Welcome to SOR Study Assistant.</h1>
           <p className="card-description">Create an account or log in to continue to your workspace.</p>
           <div className="provider-list">
             {(["google", "github"] as const).map((provider) => <button className="provider-button" key={provider} type="button" onClick={() => void continueWith(provider)} disabled={pending !== null}><ProviderIcon provider={provider} /><span>{pending === provider ? `Connecting to ${provider === "google" ? "Google" : "GitHub"}…` : `Continue with ${provider === "google" ? "Google" : "GitHub"}`}</span><span className="button-arrow" aria-hidden="true">↗</span></button>)}
@@ -55,7 +57,7 @@ export default function AuthPage() {
         </>}
         {error && <p className="auth-error" role="alert">{error}</p>}
       </section>
-      <footer className="site-footer"><span>RagApp</span><span className="footer-status"><span className="status-dot" /> Secure sign-in</span></footer>
+      <footer className="site-footer"><span>SOR Study Assistant</span><span className="footer-status"><span className="status-dot" /> Secure sign-in</span></footer>
     </main>
   );
 }

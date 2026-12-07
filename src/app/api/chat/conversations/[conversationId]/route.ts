@@ -37,3 +37,19 @@ export async function GET(_request: Request, { params }: { params: Promise<{ con
   }
   return Response.json({ conversation, messages: hydratedMessages });
 }
+
+export async function DELETE(_request: Request, { params }: { params: Promise<{ conversationId: string }> }) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) return Response.json({ error: "Please sign in to delete conversations." }, { status: 401 });
+  const { conversationId } = await params;
+  const [ownedConversation] = await db.select({ id: conversations.id }).from(conversations).where(and(
+    eq(conversations.id, conversationId), eq(conversations.userId, session.user.id),
+  )).limit(1);
+  if (!ownedConversation) return Response.json({ error: "Conversation not found." }, { status: 404 });
+  await db.delete(conversationMessages).where(eq(conversationMessages.conversationId, conversationId));
+  const deleted = await db.delete(conversations).where(and(
+    eq(conversations.id, conversationId), eq(conversations.userId, session.user.id),
+  )).returning({ id: conversations.id });
+  if (!deleted.length) return Response.json({ error: "Conversation not found." }, { status: 404 });
+  return Response.json({ ok: true });
+}

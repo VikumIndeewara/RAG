@@ -7,8 +7,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { authClient } from "@/lib/auth-client";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
+import { ThemeToggle, useTheme } from "@/components/theme-provider";
+import { BrandLogo } from "@/components/brand-logo";
 
-type IconName = "menu" | "plus" | "settings" | "search" | "paperclip" | "arrow" | "spark" | "chevron" | "close" | "book" | "message";
+type IconName = "menu" | "plus" | "settings" | "search" | "paperclip" | "arrow" | "spark" | "chevron" | "close" | "book" | "message" | "sun" | "moon";
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -23,6 +25,8 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     close: <><path d="m18 6-12 12M6 6l12 12" /></>,
     book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 5.5v16M8 7h8M8 11h7" /></>,
     message: <><path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 21 11.5Z" /></>,
+    sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>,
+    moon: <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />,
   };
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
@@ -46,8 +50,10 @@ type SearchResult = {
 };
 type Citation = SearchResult["source"] & { citationId: string };
 type AvailableModel = { id: string; name: string };
+type ChatAttachment = { id: string; conversationId: string | null; filename: string; mimeType: string; kind: "pdf" | "image"; chunkCount?: number; file?: File };
 type ChatMessage = { id: string | number; role: "user" | "assistant"; text: string; results?: SearchResult[]; citations?: Citation[]; model?: string };
 type ConversationSummary = { id: string; topic: string; updatedAt: string };
+type DeleteConfirmation = { type: "conversation"; conversation: ConversationSummary } | { type: "all" };
 
 async function readJson<T>(response: Response): Promise<T> {
   const body = await response.text();
@@ -68,16 +74,22 @@ async function signOutAndRefresh() {
 
 export default function Home() {
   const { data: session, isPending } = authClient.useSession();
+  const { theme } = useTheme();
   const [collapsed, setCollapsed] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [deletingConversationId, setDeletingConversationId] = useState<string | null>(null);
+  const [deletingAllConversations, setDeletingAllConversations] = useState(false);
+  const [deleteConfirmation, setDeleteConfirmation] = useState<DeleteConfirmation | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [activeTopic, setActiveTopic] = useState("");
   const [loadingConversation, setLoadingConversation] = useState(false);
-  const [attached, setAttached] = useState<string[]>([]);
+  const [attached, setAttached] = useState<ChatAttachment[]>([]);
+  const [uploadingAttachments, setUploadingAttachments] = useState(false);
+  const [uploadingAttachmentName, setUploadingAttachmentName] = useState("");
   const [notice, setNotice] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
@@ -159,6 +171,9 @@ export default function Home() {
   }
 
   function startNewChat() {
+    for (const attachment of attached) {
+      if (!attachment.file && !attachment.conversationId) void fetch(`/api/chat/attachments?id=${encodeURIComponent(attachment.id)}`, { method: "DELETE" });
+    }
     chatViewVersion.current += 1;
     setIsSearching(false);
     setLoadingConversation(false);
@@ -201,6 +216,44 @@ export default function Home() {
     }
   }
 
+  async function deleteConversation(conversation: ConversationSummary) {
+    if (deletingConversationId) return;
+    setDeletingConversationId(conversation.id);
+    setNotice("");
+    try {
+      const response = await fetch(`/api/chat/conversations/${encodeURIComponent(conversation.id)}`, { method: "DELETE" });
+      const payload = await readJson<{ error?: string }>(response);
+      if (!response.ok) throw new Error(payload.error ?? "Could not delete this conversation.");
+      setConversations((previous) => previous.filter(({ id }) => id !== conversation.id));
+      setDeleteConfirmation(null);
+      if (activeConversationId === conversation.id) startNewChat();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not delete this conversation.");
+    } finally {
+      setDeletingConversationId(null);
+    }
+  }
+
+  async function deleteAllConversations() {
+    if (deletingAllConversations || deletingConversationId) return;
+    setDeletingAllConversations(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/chat/conversations", { method: "DELETE" });
+      const payload = await readJson<{ error?: string; deletedCount?: number }>(response);
+      if (!response.ok) throw new Error(payload.error ?? "Could not delete conversations.");
+      setConversations([]);
+      setDeleteConfirmation(null);
+      setSettingsOpen(false);
+      if (activeConversationId) startNewChat();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not delete conversations.");
+      setDeleteConfirmation(null);
+    } finally {
+      setDeletingAllConversations(false);
+    }
+  }
+
   async function submitPrompt(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = prompt.trim();
@@ -208,22 +261,44 @@ export default function Home() {
       setNotice("Enter a question to search your resources.");
       return;
     }
-    const attachmentText = attached.length ? `\n\nAttached: ${attached.join(", ")}` : "";
+    const selectedAttachments = attached;
+    let preparedAttachments = selectedAttachments;
+    const attachmentText = selectedAttachments.length ? `\n\nAttached: ${selectedAttachments.map(({ filename }) => filename).join(", ")}` : "";
     const requestViewVersion = chatViewVersion.current;
     const messageId = Date.now();
     setMessages((previous) => [...previous, { id: messageId, role: "user", text: `${text}${attachmentText}` }]);
     setPrompt("");
-    setAttached([]);
     setNotice("");
     setIsSearching(true);
     try {
+      if (selectedAttachments.some((attachment) => attachment.file)) {
+        setUploadingAttachments(true);
+        for (const attachment of selectedAttachments) {
+          if (!attachment.file) continue;
+          setUploadingAttachmentName(attachment.filename);
+          const body = new FormData();
+          body.append("file", attachment.file);
+          if (activeConversationId) body.append("conversationId", activeConversationId);
+          const uploadResponse = await fetch("/api/chat/attachments", { method: "POST", body });
+          const uploadPayload = await readJson<{ attachment?: ChatAttachment; error?: string }>(uploadResponse);
+          if (!uploadResponse.ok || !uploadPayload.attachment) {
+            throw new Error(uploadPayload.error ?? `Could not process ${attachment.filename}.`);
+          }
+          preparedAttachments = preparedAttachments.map((item) => item.id === attachment.id ? uploadPayload.attachment! : item);
+          setAttached(preparedAttachments);
+        }
+        setUploadingAttachments(false);
+        setUploadingAttachmentName("");
+      }
       const response = await fetch("/api/chat/search", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query: text, model: selectedModel || undefined, conversationId: activeConversationId || undefined }),
+        body: JSON.stringify({ query: text, model: selectedModel || undefined, conversationId: activeConversationId || undefined, attachmentIds: preparedAttachments.map(({ id }) => id) }),
       });
       const payload = await readJson<{ results?: SearchResult[]; answer?: string; citations?: Citation[]; model?: string; conversationId?: string; error?: string }>(response);
       if (payload.conversationId) {
+        preparedAttachments = preparedAttachments.map((attachment) => ({ ...attachment, conversationId: attachment.conversationId ?? payload.conversationId! }));
+        setAttached(preparedAttachments);
         if (chatViewVersion.current === requestViewVersion) {
           setActiveConversationId(payload.conversationId);
           setActiveTopic((topic) => topic || text.slice(0, 120));
@@ -240,40 +315,89 @@ export default function Home() {
           citations: payload.citations ?? [],
           model: payload.model,
         }]);
+      if (chatViewVersion.current === requestViewVersion) setAttached([]);
     } catch (error) {
+      if (chatViewVersion.current === requestViewVersion) {
+        setAttached(preparedAttachments);
+        setPrompt(text);
+      }
       if (chatViewVersion.current === requestViewVersion) setMessages((previous) => [...previous, {
           id: messageId + 1,
           role: "assistant",
           text: error instanceof Error ? error.message : "Resource search is temporarily unavailable.",
         }]);
     } finally {
+      setUploadingAttachments(false);
+      setUploadingAttachmentName("");
       if (chatViewVersion.current === requestViewVersion) setIsSearching(false);
     }
   }
 
   function handleFiles(files: FileList | null) {
-    if (!files?.length) return;
-    setAttached((previous) => [...previous, ...Array.from(files).map((file) => file.name)]);
+    const selectedFiles = files ? Array.from(files) : [];
+    if (!selectedFiles.length) return;
+    if (attached.length + selectedFiles.length > 5) {
+      setNotice("Attach up to five PDFs to a conversation.");
+      if (fileRef.current) fileRef.current.value = "";
+      return;
+    }
+    setNotice("");
+    const validFiles = selectedFiles.filter((file) => {
+      const extension = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
+      const validPdf = extension === ".pdf" && file.type === "application/pdf";
+      const validImage = (file.type === "image/jpeg" && [".jpg", ".jpeg"].includes(extension)) ||
+        (file.type === "image/png" && extension === ".png") ||
+        (file.type === "image/webp" && extension === ".webp") ||
+        (file.type === "image/gif" && extension === ".gif");
+      if (!validPdf && !validImage) {
+        setNotice(`${file.name} is not a supported PDF or image.`);
+        return false;
+      }
+      if (file.size >= 5 * 1024 * 1024) {
+        setNotice(`${file.name} must be smaller than 5 MB.`);
+        return false;
+      }
+      return true;
+    });
+    if (validFiles.length) {
+      setAttached((previous) => [...previous, ...validFiles.map((file) => ({
+        id: `pending:${crypto.randomUUID()}`,
+        conversationId: activeConversationId,
+        filename: file.name,
+        mimeType: file.type,
+        kind: file.type === "application/pdf" ? "pdf" as const : "image" as const,
+        file,
+      }))]);
+      if (validFiles.length === selectedFiles.length) {
+        setNotice(`${validFiles.length} attachment${validFiles.length === 1 ? " is" : "s are"} ready to send.`);
+      }
+    }
+    if (fileRef.current) fileRef.current.value = "";
+  }
+
+  function removeAttachment(attachment: ChatAttachment) {
+    setAttached((previous) => previous.filter(({ id }) => id !== attachment.id));
+    if (!attachment.file) void fetch(`/api/chat/attachments?id=${encodeURIComponent(attachment.id)}`, { method: "DELETE" });
   }
 
   return (
-    <main className={`chat-app${collapsed ? " sidebar-collapsed" : ""}${previewSource ? " source-preview-open" : ""}`}>
+    <main className={`chat-app${theme === "dark" ? " dark-mode" : ""}${collapsed ? " sidebar-collapsed" : ""}${previewSource ? " source-preview-open" : ""}`}>
       <aside className="chat-sidebar" aria-label="Main navigation">
         <div className="sidebar-top">
           <div className="sidebar-brand-row">
-            <Link className="chat-brand" href="/" aria-label="RagApp home"><span className="brand-mark">r</span><span className="brand-word">ragapp</span></Link>
+            <Link className="chat-brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span className="brand-word">SOR Study Assistant</span></Link>
             <button className="icon-button sidebar-toggle" type="button" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><Icon name="menu" /></button>
           </div>
           <button className="new-chat-button" type="button" onClick={startNewChat} title="New chat"><Icon name="plus" /><span>New chat</span><kbd>⌘ K</kbd></button>
           <div className="sidebar-label">YOUR SPACE</div>
           <button className="nav-item current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button>
           <div className="sidebar-label recent-label">RECENT</div>
-          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <button key={conversation.id} className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
+          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => setDeleteConfirmation({ type: "conversation", conversation })}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
         </div>
         <div className="sidebar-bottom">
           <Link className="nav-item" href="/upload" title="Search resources"><Icon name="book" /><span>My resources</span></Link>
           <button className="nav-item" type="button" onClick={() => void openSettings()} title="Settings"><Icon name="settings" /><span>Settings</span></button>
-          <div className="sidebar-footer"><span className="footer-avatar">{user?.name?.trim().charAt(0).toUpperCase() || "R"}</span><span className="footer-brand">RagApp workspace</span><span className="footer-plan">FREE</span></div>
+          <div className="sidebar-footer"><span className="footer-avatar">{user?.name?.trim().charAt(0).toUpperCase() || "S"}</span><span className="footer-brand">SOR Study Assistant</span><span className="footer-plan">FREE</span></div>
         </div>
       </aside>
 
@@ -286,6 +410,7 @@ export default function Home() {
           </div>
           <div className="header-actions">
             <Link className="resource-search" href="/resources/search"><Icon name="search" size={16} /><span>Search resources</span><kbd>⌘ K</kbd></Link>
+            <ThemeToggle />
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
               <div className="account-pill">
@@ -323,7 +448,7 @@ export default function Home() {
               <article className="chat-message assistant-message" key={message.id}>
                 <div className="assistant-avatar"><Icon name="spark" size={15} /></div>
                 <div className="assistant-message-body">
-                  <div className="message-author">RagApp · {message.model || "Answer"}</div>
+                  <div className="message-author">SOR Study Assistant · {message.model || "Answer"}</div>
                   <MarkdownContent text={message.text} className="assistant-markdown" citationIds={message.citations?.map(({ citationId }) => citationId)} onCitationClick={(citationId) => {
                     const source = message.citations?.find((citation) => citation.citationId === citationId);
                     if (source) setPreviewSource(source);
@@ -346,17 +471,22 @@ export default function Home() {
                   </details>}
                 </div>
               </article>
-            ))}{isSearching && <div className="searching-indicator" role="status"><span className="loading-orb" /> Finding relevant notes and drafting an answer…</div>}</div>
+            ))}{isSearching && <div className="searching-indicator" role="status"><span className="loading-orb" />{uploadingAttachments ? " Uploading and preparing attachments…" : " Finding relevant notes and drafting an answer…"}</div>}</div>
           )}
 
           <div className="composer-wrap">
             {notice && <div className="chat-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
             <form className="composer" onSubmit={submitPrompt}>
-              {attached.length > 0 && <div className="attachment-list">{attached.map((file, index) => <span className="attachment-chip" key={`${file}-${index}`}>{file}<button type="button" aria-label={`Remove ${file}`} onClick={() => setAttached((items) => items.filter((_, i) => i !== index))}><Icon name="close" size={12} /></button></span>)}</div>}
-              <textarea ref={inputRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={2} aria-label="Message RagApp" placeholder="Ask anything about your resources..." disabled={loadingConversation} />
-              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" multiple onChange={(event) => handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add files" title="Add files" onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">Enter to send</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
+              {uploadingAttachments && <div className="attachment-upload-progress" role="status" aria-live="polite">
+                <span className="attachment-upload-icon"><Icon name="paperclip" size={17} /></span>
+                <span className="attachment-upload-details"><strong>{uploadingAttachmentName || "Preparing attachment…"}</strong><span>Uploading and preparing your attachment</span><span className="attachment-upload-track"><i /></span></span>
+                <span className="attachment-upload-state"><span className="attachment-upload-spinner" />Processing</span>
+              </div>}
+              {attached.length > 0 && <div className="attachment-list">{attached.map((attachment) => <span className="attachment-chip" key={attachment.id} title={attachment.chunkCount ? `${attachment.filename} · ${attachment.chunkCount} passages` : `${attachment.filename} · ready to send`}>{attachment.kind === "image" ? "▧ " : ""}{attachment.filename}<button type="button" aria-label={`Remove ${attachment.filename}`} disabled={isSearching || uploadingAttachments} onClick={() => removeAttachment(attachment)}><Icon name="close" size={12} /><span>Remove</span></button></span>)}</div>}
+              <textarea ref={inputRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={2} aria-label="Message SOR Study Assistant" placeholder="Ask anything about your resources..." disabled={loadingConversation || isSearching || uploadingAttachments} />
+              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif" multiple disabled={isSearching || loadingConversation || uploadingAttachments} onChange={(event) => void handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add PDF or image attachments" title={uploadingAttachments ? "Preparing attachments" : "Add PDFs or images (under 5 MB each)"} disabled={isSearching || loadingConversation || uploadingAttachments} onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">{uploadingAttachments ? "Preparing attachments…" : "Enter to send"}</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || uploadingAttachments || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
             </form>
-            <p className="composer-caption">RagApp can make mistakes. Check important information against your sources.</p>
+            <p className="composer-caption">SOR Study Assistant can make mistakes. Check important information against your sources.</p>
           </div>
         </div>
       </section>
@@ -367,7 +497,16 @@ export default function Home() {
           <div className="settings-heading"><div><p className="settings-kicker">WORKSPACE PREFERENCES</p><h2 id="settings-title">AI model</h2></div><button className="settings-close" type="button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><Icon name="close" size={17} /></button></div>
           <p className="settings-description">Choose which configured model writes answers from your lecture notes.</p>
           {loadingModels ? <div className="models-loading" role="status"><span className="loading-orb" /> Loading available models…</div> : modelError ? <div className="model-error" role="alert">{modelError}<button type="button" onClick={() => { setAvailableModels([]); void openSettings(); }}>Try again</button></div> : availableModels.length ? <label className="model-select-label" htmlFor="ai-model-select">Answer model<select id="ai-model-select" value={selectedModel} onChange={(event) => changeModel(event.target.value)}>{availableModels.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select><span>Applies to new messages. Your selection is saved in this browser.</span></label> : <p className="settings-description">No models are configured.</p>}
+          <div className="settings-danger-zone"><div><strong>Conversation history</strong><span>Delete every saved conversation and its messages.</span></div><button className="settings-delete-all" type="button" disabled={!conversations.length || deletingAllConversations || isSearching || loadingConversation} onClick={() => setDeleteConfirmation({ type: "all" })}>Delete all conversations</button></div>
           <div className="settings-footer"><span>Model credentials stay on the server.</span><button type="button" onClick={() => setSettingsOpen(false)}>Done</button></div>
+        </section>
+      </div>}
+      {deleteConfirmation && <div className="delete-confirm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !deletingAllConversations && !deletingConversationId) setDeleteConfirmation(null); }}>
+        <section className="delete-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-confirm-title" aria-describedby="delete-confirm-description">
+          <span className="delete-confirm-icon"><Icon name="close" size={18} /></span>
+          <h2 id="delete-confirm-title">{deleteConfirmation.type === "all" ? "Delete all conversations?" : "Delete this conversation?"}</h2>
+          <p id="delete-confirm-description">{deleteConfirmation.type === "all" ? "This permanently deletes all saved conversations, messages, and their chat attachments." : <>“{deleteConfirmation.conversation.topic}” and its messages and chat attachments will be permanently deleted.</>}</p>
+          <div className="delete-confirm-actions"><button className="delete-confirm-cancel" type="button" disabled={deletingAllConversations || deletingConversationId !== null} onClick={() => setDeleteConfirmation(null)}>Cancel</button><button className="delete-confirm-submit" type="button" disabled={deletingAllConversations || deletingConversationId !== null} onClick={() => deleteConfirmation.type === "all" ? void deleteAllConversations() : void deleteConversation(deleteConfirmation.conversation)}>{deletingAllConversations || deletingConversationId ? "Deleting…" : "Delete"}</button></div>
         </section>
       </div>}
     </main>

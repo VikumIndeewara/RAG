@@ -4,6 +4,8 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
 import type { RetrievedChunk } from "@/lib/retrieval/search";
+import { ThemeToggle } from "@/components/theme-provider";
+import { BrandLogo } from "@/components/brand-logo";
 import "./resource-search.css";
 
 const PAGE_SIZE = 10;
@@ -69,9 +71,9 @@ export default function ResourceSearchPage() {
 
   return <main className="resource-search-page">
     <header className="resource-search-header">
-      <Link className="resource-search-brand" href="/"><span className="brand-mark">r</span><span>ragapp</span></Link>
+      <Link className="resource-search-brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span>SOR Study Assistant</span></Link>
       <nav aria-label="Breadcrumb"><Link href="/">Workspace</Link><span>/</span><strong>Search resources</strong></nav>
-      <Link className="resource-back-link" href="/">Back to chat</Link>
+      <div className="resource-search-header-actions"><ThemeToggle /><Link className="resource-back-link" href="/">Back to chat</Link></div>
     </header>
 
     <div className="resource-search-main">
