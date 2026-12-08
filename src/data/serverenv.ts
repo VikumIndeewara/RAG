@@ -18,6 +18,8 @@ export const serverEnv = createEnv({
     AI_MODELS: z.string().optional(),
     GROQ_API_KEY: z.string().optional(),
     GEMINI_API_KEY: z.string().optional(),
+    ADMIN_USERNAME: z.string().optional(),
+    ADMIN_PASSWORD: z.string().optional(),
   },
   experimental__runtimeEnv: process.env,
   emptyStringAsUndefined: true,
