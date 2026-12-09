@@ -34,6 +34,8 @@ jobs:
           cache: npm
 
       - run: npm ci
+      # Generates .next/types (LayoutProps, PageProps, route types) needed by tsc.
+      - run: npx next typegen
       - run: npx tsc --noEmit
       - run: npm run lint
       - run: npm test
