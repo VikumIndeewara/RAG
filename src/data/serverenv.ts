@@ -12,8 +12,11 @@ export const serverEnv = createEnv({
     GITHUB_CLIENT_SECRET: z.string().optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
-    // Required in production; local development falls back to the default uvicorn port.
-    PDF_PROCESSOR_URL: isProduction ? z.url() : z.url().default("http://localhost:8000"),
+    // Production requires https:// because every request carries PDF_PROCESSOR_TOKEN.
+    // Local development falls back to the default uvicorn port.
+    PDF_PROCESSOR_URL: isProduction
+      ? z.url({ protocol: /^https$/, error: "PDF_PROCESSOR_URL must use https:// in production" })
+      : z.url().default("http://localhost:8000"),
     // Shared secret sent to the PDF processor; must match its PDF_PROCESSOR_TOKEN.
     PDF_PROCESSOR_TOKEN: isProduction ? z.string().min(32) : z.string().min(32).optional(),
     EMBEDDING_MODEL: z.string().optional(),
