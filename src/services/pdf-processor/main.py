@@ -16,6 +16,9 @@ MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 class EmbedRequest(BaseModel):
     text: str = Field(min_length=1, max_length=20_000)
 
+class EmbedBatchRequest(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=64)
+
 @app.get("/")
 def home():
     return {"message": "PDF Processor API is running"}
@@ -97,3 +100,40 @@ async def process_pdf(file: UploadFile = File(...)):
     finally:
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
+
+
+@app.post("/extract-pdf")
+async def extract_pdf(file: UploadFile = File(...)):
+    """Extract and chunk a PDF without generating embeddings."""
+    if not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are supported")
+
+    content = await file.read()
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=413, detail="PDF exceeds 20 MB limit")
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=400, detail="Invalid PDF file")
+
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as temp_file:
+            temp_file.write(content)
+            temp_path = temp_file.name
+        doc = converter.convert(temp_path).document
+        chunks = create_chunks(doc)
+        if not chunks:
+            raise ValueError("No readable text was found in this PDF")
+        return {"filename": file.filename, "page_count": len(doc.pages), "chunks": chunks}
+    except Exception as error:
+        raise HTTPException(status_code=500, detail="PDF extraction failed") from error
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+@app.post("/embed-batch")
+async def embed_batch(request: EmbedBatchRequest):
+    try:
+        return {"embeddings": await create_embeddings(request.texts)}
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error

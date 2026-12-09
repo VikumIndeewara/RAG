@@ -20,6 +20,8 @@ export const serverEnv = createEnv({
     GEMINI_API_KEY: z.string().optional(),
     ADMIN_USERNAME: z.string().optional(),
     ADMIN_PASSWORD: z.string().optional(),
+    GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL: z.string().optional(),
+    GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY: z.string().optional(),
   },
   experimental__runtimeEnv: process.env,
   emptyStringAsUndefined: true,

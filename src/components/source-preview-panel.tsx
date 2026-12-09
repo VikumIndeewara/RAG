@@ -39,7 +39,8 @@ export function SourcePreviewPanel({ source, onClose }: { source: PreviewSource 
   if (!source) return null;
 
   const webUrl = getSafeWebUrl(source.sourceUrl);
-  const isWebPage = Boolean(webUrl);
+  const isDriveFile = source.hasSourceFile && isGoogleDriveFileUrl(source.sourceUrl);
+  const isWebPage = Boolean(webUrl) && !isDriveFile;
   const pageFragment = source.pageStart ? `#page=${source.pageStart}&zoom=page-fit` : "";
   const fileUrl = `/api/documents/${encodeURIComponent(source.documentId)}/file`;
   const previewAvailable = isWebPage || source.hasSourceFile;
@@ -89,5 +90,15 @@ function getSafeWebUrl(value: string | null) {
     return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
   } catch {
     return null;
+  }
+}
+
+function isGoogleDriveFileUrl(value: string | null) {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.hostname === "drive.google.com" && /\/file\/d\//.test(url.pathname);
+  } catch {
+    return false;
   }
 }

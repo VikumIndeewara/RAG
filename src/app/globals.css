@@ -170,8 +170,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .theme-toggle:hover { border-color: #b7791f; background: #fffaf2; color: #75490e; }
 .site-header-actions { display: flex; align-items: center; gap: 14px; }
 .resource-search-header-actions { display: flex; align-items: center; justify-self: end; gap: 14px; }
-.brand-logo-crop { position: relative; display: block; width: 34px; height: 34px; flex: 0 0 auto; overflow: hidden; border: 1px solid #ededed; border-radius: 8px; background: #fff; }
-.brand-logo-image { position: absolute; top: 50%; left: 50%; width: 68px; max-width: none; height: 68px; transform: translate(-50%, -50%); object-fit: cover; }
+.brand-logo-crop { position: relative; display: block; width: clamp(28px, 4vw, 34px); aspect-ratio: 1; flex: 0 0 auto; overflow: hidden; border: 1px solid #ededed; border-radius: clamp(7px, 1vw, 8px); background: #fff; }
+.brand-logo-image { position: absolute; top: 50%; left: 50%; width: 200%; max-width: none; height: 200%; transform: translate(-50%, -50%); object-fit: cover; }
 .auth-card, .upload-card { border-color: #e5e5e5; background: #fff; color: #171717; box-shadow: 0 16px 48px rgb(0 0 0 / 6%); }
 .auth-card h1, .upload-card h1, .profile-email { color: #171717; }
 .card-description, .privacy-note, .profile-details, .profile-page-content .card-description { color: #626262; }
@@ -219,4 +219,4 @@ html[data-theme="dark"] .loading-orb { border-color: #444; border-top-color: #b7
 html[data-theme="dark"] .theme-toggle { border-color: #494949; background: #292929; color: #e2bd81; }
 html[data-theme="dark"] .theme-toggle:hover { border-color: #b7791f; background: #30271b; color: #ffe5b8; }
 @media (max-width: 620px) { .site-header-actions, .resource-search-header-actions { gap: 9px; } .resource-search-header-actions .resource-back-link { font-size: 10px; } }
-@media (max-width: 520px) { .brand { gap: 7px; font-size: 14px; } .brand-logo-crop { width: 30px; height: 30px; } .brand-logo-image { width: 60px; height: 60px; } .upload-shell .header-note { display: none; } }
+@media (max-width: 520px) { .brand { gap: 7px; font-size: 14px; } .brand-logo-crop { width: 30px; border-radius: 7px; } .upload-shell .header-note { display: none; } }
