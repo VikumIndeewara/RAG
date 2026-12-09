@@ -32,5 +32,17 @@ chunk limit for both providers.
 The RagApp server calls this service at `http://localhost:8000` by default; set
 `PDF_PROCESSOR_URL` in the Next.js server environment if it runs elsewhere.
 
+## Authentication
+
+Every endpoint except `/` requires the `X-Processor-Token` header to match the
+`PDF_PROCESSOR_TOKEN` environment variable (at least 32 characters). If the
+variable is unset, those endpoints return 503. Set the same value as
+`PDF_PROCESSOR_TOKEN` in the Next.js environment, for example in PowerShell:
+
+```powershell
+$env:PDF_PROCESSOR_TOKEN = "<same value as the Next.js .env>"
+uvicorn main:app --reload --port 8000
+```
+
 Uploads are limited to PDF files up to 20 MB. The Next.js upload route checks the
 RagApp session and saves processed chunk vectors to the configured database.

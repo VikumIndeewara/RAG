@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { authClient } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth/auth-client";
 import { ThemeToggle } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
 
@@ -84,7 +84,7 @@ export default function UploadPage() {
     <main className="login-shell upload-shell">
       <header className="site-header">
         <Link className="brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span>SOR Study Assistant</span></Link>
-        <div className="site-header-actions"><span className="header-note">Your workspace, together.</span><ThemeToggle /></div>
+        <div className="site-header-actions"><Link className="auth-back-link" href="/">Back to chat</Link><ThemeToggle /></div>
       </header>
 
       <section className="upload-card" aria-labelledby="upload-heading">

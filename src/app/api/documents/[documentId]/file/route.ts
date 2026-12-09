@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { auth } from "@/lib/auth/auth";
 import { getOwnedPdfMetadata, getOwnedPdfRange } from "@/lib/storage/pdf-storage";
 
 type RouteContext = { params: Promise<{ documentId: string }> };
@@ -63,7 +63,7 @@ function parseRange(header: string, size: number): { start: number; end: number 
   const match = /^bytes=(\d*)-(\d*)$/.exec(header);
   if (!match || (!match[1] && !match[2])) return null;
 
-  let start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
   let end = match[2] && match[1] ? Number(match[2]) : size - 1;
   if (!match[1] && match[2]) end = size - 1;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || start >= size) return null;

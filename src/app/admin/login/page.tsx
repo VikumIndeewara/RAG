@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { AdminLogin } from "../admin-login";
-import { ADMIN_COOKIE_NAME, isAdminConfigured, verifyAdminSessionToken } from "@/lib/admin-auth";
+import { ADMIN_COOKIE_NAME, isAdminConfigured, verifyAdminSessionToken } from "@/lib/auth/admin-auth";
 import "../admin.css";
 
 export const metadata: Metadata = {

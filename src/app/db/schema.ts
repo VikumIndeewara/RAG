@@ -1,8 +1,7 @@
-export * from './schemas/test';
-export { user, session, account, verification } from './auth-schema';
-export { chunks } from './chunk-schema';
-export { documents } from './document-schema';
-export { conversations, conversationMessages } from './conversation-schema';
-export { chatAttachments, chatAttachmentChunks } from './chat-attachment-schema';
-export { bulkImportBatches, bulkImportFiles } from './bulk-import-schema';
-export { rateLimitEvents } from './rate-limit-schema';
+export { user, session, account, verification } from './schemas/auth-schema';
+export { chunks } from './schemas/chunk-schema';
+export { documents } from './schemas/document-schema';
+export { conversations, conversationMessages } from './schemas/conversation-schema';
+export { chatAttachments, chatAttachmentChunks } from './schemas/chat-attachment-schema';
+export { bulkImportBatches, bulkImportFiles } from './schemas/bulk-import-schema';
+export { rateLimitEvents } from './schemas/rate-limit-schema';

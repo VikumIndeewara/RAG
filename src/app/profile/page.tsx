@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { authClient } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth/auth-client";
 import { ThemeToggle } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
 

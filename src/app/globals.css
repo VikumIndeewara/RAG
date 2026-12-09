@@ -171,7 +171,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .site-header-actions { display: flex; align-items: center; gap: 14px; }
 .resource-search-header-actions { display: flex; align-items: center; justify-self: end; gap: 14px; }
 .brand-logo-crop { position: relative; display: block; width: clamp(28px, 4vw, 34px); aspect-ratio: 1; flex: 0 0 auto; overflow: hidden; border: 1px solid #ededed; border-radius: clamp(7px, 1vw, 8px); background: #fff; }
-.brand-logo-image { position: absolute; top: 50%; left: 50%; width: 200%; max-width: none; height: 200%; transform: translate(-50%, -50%); object-fit: cover; }
+.brand-logo-image { position: absolute; top: 50%; left: 50%; width: 100%; max-width: none; height: 100%; transform: translate(-50%, -50%); object-fit: cover; }
 .auth-card, .upload-card { border-color: #e5e5e5; background: #fff; color: #171717; box-shadow: 0 16px 48px rgb(0 0 0 / 6%); }
 .auth-card h1, .upload-card h1, .profile-email { color: #171717; }
 .card-description, .privacy-note, .profile-details, .profile-page-content .card-description { color: #626262; }

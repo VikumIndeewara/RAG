@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { auth } from "@/lib/auth/auth";
 import { getAvailableModels, getDefaultModel } from "@/lib/ai/models";
 
 export async function GET() {

@@ -1,7 +1,8 @@
+import hmac
 import os
 import tempfile
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from parser import converter
@@ -11,6 +12,16 @@ from embeddings import create_embeddings
 app = FastAPI()
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
+
+PROCESSOR_TOKEN = os.getenv("PDF_PROCESSOR_TOKEN", "")
+
+
+def require_processor_token(x_processor_token: str = Header(default="")):
+    """Reject callers that do not present the shared secret. Fails closed when unset."""
+    if len(PROCESSOR_TOKEN) < 32:
+        raise HTTPException(status_code=503, detail="PDF processor authentication is not configured")
+    if not hmac.compare_digest(x_processor_token.encode(), PROCESSOR_TOKEN.encode()):
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 class EmbedRequest(BaseModel):
@@ -24,7 +35,7 @@ def home():
     return {"message": "PDF Processor API is running"}
 
 
-@app.post("/embed")
+@app.post("/embed", dependencies=[Depends(require_processor_token)])
 async def embed_query(request: EmbedRequest):
     try:
         vectors = await create_embeddings([request.text])
@@ -33,7 +44,7 @@ async def embed_query(request: EmbedRequest):
     return {"embedding": vectors[0]}
 
 
-@app.post("/process-pdf")
+@app.post("/process-pdf", dependencies=[Depends(require_processor_token)])
 async def process_pdf(file: UploadFile = File(...)):
 
     if not file.filename.lower().endswith(".pdf"):
@@ -102,7 +113,7 @@ async def process_pdf(file: UploadFile = File(...)):
             os.remove(temp_path)
 
 
-@app.post("/extract-pdf")
+@app.post("/extract-pdf", dependencies=[Depends(require_processor_token)])
 async def extract_pdf(file: UploadFile = File(...)):
     """Extract and chunk a PDF without generating embeddings."""
     if not file.filename.lower().endswith(".pdf"):
@@ -131,7 +142,7 @@ async def extract_pdf(file: UploadFile = File(...)):
             os.remove(temp_path)
 
 
-@app.post("/embed-batch")
+@app.post("/embed-batch", dependencies=[Depends(require_processor_token)])
 async def embed_batch(request: EmbedBatchRequest):
     try:
         return {"embeddings": await create_embeddings(request.texts)}

@@ -1,13 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import { randomUUID, createHash } from "node:crypto";
 import { db } from "@/app/db/db";
-import { bulkImportBatches, bulkImportFiles } from "@/app/db/bulk-import-schema";
-import { chunks } from "@/app/db/chunk-schema";
-import { documents } from "@/app/db/document-schema";
-import { downloadDrivePdf, listDrivePdfs } from "@/lib/google-drive";
+import { bulkImportBatches, bulkImportFiles } from "@/app/db/schemas/bulk-import-schema";
+import { chunks } from "@/app/db/schemas/chunk-schema";
+import { documents } from "@/app/db/schemas/document-schema";
+import { downloadDrivePdf, listDrivePdfs } from "@/lib/bulkUpload/google-drive";
+import { processorFetch } from "@/lib/processor/client";
 
 const MAX_PARALLEL_PDFS = 3;
-const PDF_PROCESSOR_URL = process.env.PDF_PROCESSOR_URL ?? "http://localhost:8000";
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 2_000;
 const EMBEDDING_BATCH_SIZE = 64;
@@ -148,8 +148,8 @@ async function processOneDrivePdf(fileRowId: string) {
 async function extractPdf(sourceData: Buffer, filename: string): Promise<{ pageCount: number | null; chunks: ExtractedChunk[] }> {
   const form = new FormData();
   form.append("file", new Blob([new Uint8Array(sourceData)], { type: "application/pdf" }), filename);
-  const response = await fetch(`${PDF_PROCESSOR_URL}/extract-pdf`, {
-    method: "POST", body: form, cache: "no-store", signal: AbortSignal.timeout(180_000),
+  const response = await processorFetch("/extract-pdf", {
+    method: "POST", body: form, signal: AbortSignal.timeout(180_000),
   });
   const payload = await response.json().catch(() => null) as { detail?: string; chunks?: ExtractedChunk[]; page_count?: number } | null;
   if (!response.ok) throw Object.assign(new Error(payload?.detail ?? "PDF text extraction failed."), { status: response.status });
@@ -162,10 +162,10 @@ async function extractPdf(sourceData: Buffer, filename: string): Promise<{ pageC
 async function generateEmbeddings(texts: string[]): Promise<number[][]> {
   const embeddings: number[][] = [];
   for (let start = 0; start < texts.length; start += EMBEDDING_BATCH_SIZE) {
-    const response = await fetch(`${PDF_PROCESSOR_URL}/embed-batch`, {
+    const response = await processorFetch("/embed-batch", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ texts: texts.slice(start, start + EMBEDDING_BATCH_SIZE) }),
-      cache: "no-store", signal: AbortSignal.timeout(180_000),
+      signal: AbortSignal.timeout(180_000),
     });
     const payload = await response.json().catch(() => null) as { detail?: string; embeddings?: number[][] } | null;
     if (!response.ok) throw Object.assign(new Error(payload?.detail ?? "Embedding generation failed."), { status: response.status });
