@@ -21,11 +21,12 @@ export const documents = pgTable(
   {
     id: text("id").primaryKey(),
     userId: text("user_id")
-      .notNull()
       .references(() => user.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
     originalFilename: text("original_filename").notNull(),
     sourceUrl: text("source_url"),
+    driveFileId: text("drive_file_id"),
+    status: text("status").notNull().default("indexed"),
     sourceData: bytea("source_data"),
     contentHash: text("content_hash"),
     pageCount: integer("page_count"),
@@ -34,5 +35,6 @@ export const documents = pgTable(
   (table) => [
     index("documents_user_id_idx").on(table.userId),
     uniqueIndex("documents_user_content_hash_unique").on(table.userId, table.contentHash),
+    uniqueIndex("documents_drive_file_id_unique").on(table.driveFileId),
   ],
 );

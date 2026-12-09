@@ -1,0 +1,49 @@
+import { and, eq } from "drizzle-orm";
+import { cookies } from "next/headers";
+import { db } from "@/app/db/db";
+import { bulkImportBatches, bulkImportFiles } from "@/app/db/bulk-import-schema";
+import { ADMIN_COOKIE_NAME, verifyAdminSessionToken } from "@/lib/admin-auth";
+import { start } from "workflow/api";
+import { processBulkDriveImport } from "@/workflows/bulk-drive-import";
+
+type RouteContext = { params: Promise<{ batchId: string }> };
+
+export async function POST(_request: Request, { params }: RouteContext) {
+  const cookieStore = await cookies();
+  if (!verifyAdminSessionToken(cookieStore.get(ADMIN_COOKIE_NAME)?.value)) {
+    return Response.json({ error: "Admin sign-in is required." }, { status: 401 });
+  }
+
+  const { batchId } = await params;
+  const [batch] = await db.select().from(bulkImportBatches).where(eq(bulkImportBatches.id, batchId)).limit(1);
+  if (!batch) return Response.json({ error: "Import batch not found." }, { status: 404 });
+  if (batch.status === "processing" || batch.status === "queued") {
+    return Response.json({ error: "This batch is already running." }, { status: 409 });
+  }
+  if (batch.failedFiles === 0) return Response.json({ error: "This batch has no failed PDFs to retry." }, { status: 409 });
+
+  let workflowStarted = false;
+  try {
+    await db.update(bulkImportBatches).set({ status: "queued", active: true, updatedAt: new Date() })
+      .where(eq(bulkImportBatches.id, batchId));
+    await db.update(bulkImportFiles).set({ status: "pending", error: null, updatedAt: new Date() })
+      .where(and(eq(bulkImportFiles.batchId, batchId), eq(bulkImportFiles.status, "failed")));
+    const run = await start(processBulkDriveImport, [batchId, true]);
+    workflowStarted = true;
+    await db.update(bulkImportBatches).set({ workflowRunId: run.runId, updatedAt: new Date() })
+      .where(eq(bulkImportBatches.id, batchId));
+    return Response.json({ batchId, retried: batch.failedFiles }, { status: 202 });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
+      return Response.json({ error: "Another Drive import is already running." }, { status: 409 });
+    }
+    // The workflow may already be running if only recording its run ID failed.
+    if (!workflowStarted) {
+      await db.update(bulkImportFiles).set({ status: "failed", error: "Retry could not be queued. Try again.", updatedAt: new Date() })
+        .where(and(eq(bulkImportFiles.batchId, batchId), eq(bulkImportFiles.status, "pending")));
+      await db.update(bulkImportBatches).set({ status: "failed", active: false, updatedAt: new Date() }).where(eq(bulkImportBatches.id, batchId));
+    }
+    console.error("Could not retry failed Drive imports:", error);
+    return Response.json({ error: "The failed PDFs could not be queued for retry." }, { status: 503 });
+  }
+}

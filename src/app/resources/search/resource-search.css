@@ -112,7 +112,7 @@
 .resource-pagination button:hover:not(:disabled) { border-color: #c9a46f; background: #fffaf2; }
 .resource-search-page > .source-preview-panel { border-color: #e5e5e5; }
 @media (max-width: 620px) { .resource-inline-preview .source-preview-panel { border-color: #e5e5e5; } }
-@media (max-width: 620px) { .resource-search-brand { gap: 7px; font-size: 12px; } .resource-search-brand .brand-logo-crop { width: 30px; height: 30px; } .resource-search-brand .brand-logo-image { width: 60px; height: 60px; } }
+@media (max-width: 620px) { .resource-search-brand { gap: 7px; font-size: 12px; } }
 
 /* Header uses the 30% charcoal role; white remains the reading canvas. */
 .resource-search-header { border-color: #242424; background: #202020; }

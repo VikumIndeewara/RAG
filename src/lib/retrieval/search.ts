@@ -49,7 +49,7 @@ export type SearchOptions = {
   relevanceThreshold?: number;
 };
 
-/** Embed a query and retrieve only the signed-in user's chunks that clear the semantic cutoff. */
+/** Embed a query and retrieve the signed-in user's and shared chunks that clear the semantic cutoff. */
 export async function searchRelevantChunks({
   userId,
   query,
@@ -71,14 +71,14 @@ export async function searchRelevantChunks({
     vector_candidates AS (
       SELECT c.id
       FROM chunks c CROSS JOIN query_data q
-      WHERE c.user_id = ${userId} AND c.document_id IS NOT NULL
+      WHERE (c.user_id = ${userId} OR c.user_id IS NULL) AND c.document_id IS NOT NULL
       ORDER BY c.embedding <=> q.embedding
       LIMIT ${CANDIDATE_LIMIT}
     ),
     keyword_candidates AS (
       SELECT c.id
       FROM chunks c CROSS JOIN query_data q
-      WHERE c.user_id = ${userId}
+      WHERE (c.user_id = ${userId} OR c.user_id IS NULL)
         AND c.document_id IS NOT NULL
         AND to_tsvector('english', c.text) @@ q.keywords
       ORDER BY ts_rank_cd(to_tsvector('english', c.text), q.keywords) DESC
@@ -105,9 +105,10 @@ export async function searchRelevantChunks({
              c.heading_path
       FROM candidate_ids ids
       JOIN chunks c ON c.id = ids.id
-      JOIN documents d ON d.id = c.document_id AND d.user_id = ${userId}
+      JOIN documents d ON d.id = c.document_id AND d.status = 'indexed'
+        AND (d.user_id = ${userId} OR d.user_id IS NULL)
       CROSS JOIN query_data q
-      WHERE c.user_id = ${userId}
+      WHERE (c.user_id = ${userId} OR c.user_id IS NULL)
     ),
     normalized AS (
       SELECT *, max(lexical_score) OVER () AS max_lexical_score

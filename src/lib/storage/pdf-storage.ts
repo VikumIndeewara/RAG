@@ -23,7 +23,7 @@ export async function getOwnedPdfMetadata(documentId: string, userId: string): P
            octet_length(source_data) AS byte_length,
            created_at
     FROM documents
-    WHERE id = ${documentId} AND user_id = ${userId}
+    WHERE id = ${documentId} AND (user_id = ${userId} OR user_id IS NULL)
     LIMIT 1
   `);
   const [row] = result.rows as PdfMetadataRow[];
@@ -49,7 +49,7 @@ export async function getOwnedPdfRange(
   const result = await db.execute(sql`
     SELECT encode(substring(source_data FROM ${start + 1} FOR ${length}), 'base64') AS encoded_range
     FROM documents
-    WHERE id = ${documentId} AND user_id = ${userId} AND source_data IS NOT NULL
+    WHERE id = ${documentId} AND (user_id = ${userId} OR user_id IS NULL) AND source_data IS NOT NULL
     LIMIT 1
   `);
   const [row] = result.rows as { encoded_range: string | null }[];

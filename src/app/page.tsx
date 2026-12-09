@@ -388,9 +388,10 @@ export default function Home() {
             <Link className="chat-brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span className="brand-word">SOR Study Assistant</span></Link>
             <button className="icon-button sidebar-toggle" type="button" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><Icon name="menu" /></button>
           </div>
-          <button className="new-chat-button" type="button" onClick={startNewChat} title="New chat"><Icon name="plus" /><span>New chat</span><kbd>⌘ K</kbd></button>
+          {/* <button className="new-chat-button" type="button" onClick={startNewChat} title="New chat"><Icon name="plus" /><span>New chat</span><kbd>⌘ K</kbd></button> */}
           <div className="sidebar-label">YOUR SPACE</div>
-          <button className="nav-item current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button>
+          {/* <button className="nav-item current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button> */}
+          <button className="new-chat-button current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button>
           <div className="sidebar-label recent-label">RECENT</div>
           {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => setDeleteConfirmation({ type: "conversation", conversation })}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
         </div>
@@ -409,7 +410,7 @@ export default function Home() {
             <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={14} /><strong>{activeTopic || "New chat"}</strong></div>
           </div>
           <div className="header-actions">
-            <Link className="resource-search" href="/resources/search"><Icon name="search" size={16} /><span>Search resources</span><kbd>⌘ K</kbd></Link>
+            <Link className="resource-search" href="/resources/search"><Icon name="search" size={16} /><span>Search resources</span></Link>
             <ThemeToggle />
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
@@ -432,10 +433,10 @@ export default function Home() {
         <div className={`chat-content${messages.length ? " has-messages" : ""}`}>
           {loadingConversation ? <div className="conversation-loading" role="status"><span className="loading-orb" /> Loading conversation…</div> : messages.length === 0 ? (
             <div className="welcome-block">
-              <div className="welcome-spark"><Icon name="spark" size={19} /></div>
-              <p className="welcome-eyebrow">YOUR KNOWLEDGE, IN CONVERSATION</p>
+              {/* <div className="welcome-spark"><Icon name="spark" size={19} /></div> */}
+              <p className="welcome-eyebrow">OPTIMIZED FOR SOR EDUCATION CONTENT!</p>
               <h1>What would you like<br className="desktop-break" /> to <span>discover?</span></h1>
-              <p className="welcome-subtitle">Ask a question or explore the resources in your workspace.</p>
+              <p className="welcome-subtitle">Ask a question or explore the resources.</p>
               <div className="suggestion-row" aria-label="Suggested prompts">
                 <button type="button" onClick={() => setPrompt("Summarize my resources")}>Summarize my resources <Icon name="arrow" size={14} /></button>
                 <button type="button" onClick={() => setPrompt("Find key insights")}>Find key insights <Icon name="arrow" size={14} /></button>
