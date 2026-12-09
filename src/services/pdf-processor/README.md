@@ -36,8 +36,10 @@ breaks search. `EMBEDDING_PROVIDER=openai-compatible` (with
 `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY`) is only for
 offline experiments against a separate database.
 
-After changing the embedding model, re-embed everything already stored. From
-the repository root:
+After changing the embedding model, re-embed everything already stored. First
+switch every processor that writes to the database to the new model, and make
+sure no uploads, chat attachments or Drive imports are running; chunks written
+during the run keep their old vectors. Then, from the repository root:
 
 ```powershell
 npx tsx scripts/reembed-chunks.mts        # dry run: shows counts

@@ -21,6 +21,9 @@ from typing import Literal
 DIMENSIONS = 1024
 BATCH_SIZE = 64
 MAX_ATTEMPTS = 4
+# Per-attempt deadline. With backoff, the worst case (~4 x 30s + 14s) stays
+# under the 180-second limit used by the Next.js callers.
+REQUEST_TIMEOUT_SECONDS = 30
 
 EmbeddingTask = Literal["document", "query"]
 
@@ -64,13 +67,21 @@ async def _embed_gemini(batch: list[str], task: EmbeddingTask) -> list[list[floa
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            response = await client.aio.models.embed_content(model=model, contents=batch, config=config)
+            response = await asyncio.wait_for(
+                client.aio.models.embed_content(model=model, contents=batch, config=config),
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
             break
+        except asyncio.TimeoutError as error:
+            if attempt == MAX_ATTEMPTS:
+                raise RuntimeError(
+                    f"Embedding provider did not respond within {REQUEST_TIMEOUT_SECONDS} seconds"
+                ) from error
         except errors.APIError as error:
             retryable = error.code == 429 or (error.code or 0) >= 500
             if not retryable or attempt == MAX_ATTEMPTS:
                 raise RuntimeError(f"Embedding provider request failed: {error}") from error
-            await asyncio.sleep(2 ** attempt)
+        await asyncio.sleep(2 ** attempt)
 
     embeddings = response.embeddings or []
     if len(embeddings) != len(batch):

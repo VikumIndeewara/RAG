@@ -7,11 +7,18 @@
  *   npx tsx scripts/reembed-chunks.mts --yes    # re-embed and write
  *
  * Reads DATABASE_URL, PDF_PROCESSOR_URL and PDF_PROCESSOR_TOKEN from .env.
- * All vectors are computed first, then written in a single transaction, so a
- * failure part-way leaves the database unchanged.
+ *
+ * Before running: make sure no uploads, chat attachments or Drive imports are
+ * in progress in any environment that shares this database, and that every
+ * processor already uses the new model. Chunks written while this script runs
+ * are not re-embedded.
+ *
+ * All vectors are computed first, then written in one session transaction (one
+ * small statement per chunk), so a failure part-way leaves the database
+ * unchanged and no single request grows with the number of chunks.
  */
 import "dotenv/config";
-import { neon } from "@neondatabase/serverless";
+import { Pool } from "@neondatabase/serverless";
 
 const BATCH_SIZE = 64;
 const DIMENSIONS = 1024;
@@ -24,7 +31,7 @@ if (!databaseUrl) throw new Error("DATABASE_URL is not set.");
 if (!processorToken) throw new Error("PDF_PROCESSOR_TOKEN is not set.");
 
 const write = process.argv.includes("--yes");
-const sql = neon(databaseUrl);
+const rollbackTest = process.argv.includes("--rollback-test");
 
 async function embedBatch(texts: string[]): Promise<number[][]> {
   const response = await fetch(`${processorUrl}/embed-batch`, {
@@ -42,25 +49,51 @@ async function embedBatch(texts: string[]): Promise<number[][]> {
   return embeddings;
 }
 
-const updates: ReturnType<typeof sql>[] = [];
-for (const table of TABLES) {
-  const rows = (await sql.query(`SELECT id, text FROM ${table} ORDER BY id`)) as { id: string; text: string }[];
-  console.log(`${table}: ${rows.length} chunk(s)`);
-  if (!write) continue;
+type Update = { table: (typeof TABLES)[number]; id: string; vector: string };
 
-  for (let start = 0; start < rows.length; start += BATCH_SIZE) {
-    const batch = rows.slice(start, start + BATCH_SIZE);
-    const vectors = await embedBatch(batch.map((row) => row.text));
-    batch.forEach((row, index) => {
-      updates.push(sql.query(`UPDATE ${table} SET embedding = $1::vector WHERE id = $2`, [JSON.stringify(vectors[index]), row.id]));
-    });
-    console.log(`  embedded ${Math.min(start + BATCH_SIZE, rows.length)}/${rows.length}`);
+const pool = new Pool({ connectionString: databaseUrl });
+try {
+  const updates: Update[] = [];
+  for (const table of TABLES) {
+    const { rows } = await pool.query<{ id: string; text: string }>(`SELECT id, text FROM ${table} ORDER BY id`);
+    console.log(`${table}: ${rows.length} chunk(s)`);
+    if (rollbackTest) {
+      // Rewrites existing vectors unchanged, then rolls back; checks the write path only.
+      rows.forEach((row) => updates.push({ table, id: row.id, vector: "" }));
+      continue;
+    }
+    if (!write) continue;
+
+    for (let start = 0; start < rows.length; start += BATCH_SIZE) {
+      const batch = rows.slice(start, start + BATCH_SIZE);
+      const vectors = await embedBatch(batch.map((row) => row.text));
+      batch.forEach((row, index) => updates.push({ table, id: row.id, vector: JSON.stringify(vectors[index]) }));
+      console.log(`  embedded ${Math.min(start + BATCH_SIZE, rows.length)}/${rows.length}`);
+    }
   }
-}
 
-if (!write) {
-  console.log("Dry run only. Re-run with --yes to re-embed and write.");
-} else {
-  await sql.transaction(updates);
-  console.log(`Updated ${updates.length} chunk embedding(s).`);
+  if (!write && !rollbackTest) {
+    console.log("Dry run only. Re-run with --yes to re-embed and write.");
+  } else {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      let updated = 0;
+      for (const update of updates) {
+        const result = rollbackTest
+          ? await client.query(`UPDATE ${update.table} SET embedding = embedding WHERE id = $1`, [update.id])
+          : await client.query(`UPDATE ${update.table} SET embedding = $1::vector WHERE id = $2`, [update.vector, update.id]);
+        updated += result.rowCount ?? 0;
+      }
+      await client.query(rollbackTest ? "ROLLBACK" : "COMMIT");
+      console.log(rollbackTest ? `Rollback test OK: ${updated} row(s) touched, nothing written.` : `Updated ${updated} chunk embedding(s).`);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+} finally {
+  await pool.end();
 }
