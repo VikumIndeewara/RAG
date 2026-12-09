@@ -10,11 +10,14 @@ import { answerFromRetrievedChunks } from "@/lib/ai/answer";
 import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
 import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
 import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export const maxDuration = 300;
 
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
+  const rateLimit = await checkRateLimit("chat", session?.user?.id ?? null, request.headers);
+  if (!rateLimit.allowed) return rateLimitResponse(rateLimit.retryAfterSeconds);
   if (!session?.user) {
     return Response.json({ error: "Please sign in to search your resources." }, { status: 401 });
   }

@@ -1,9 +1,12 @@
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { DEFAULT_RELEVANCE_THRESHOLD, searchRelevantChunks } from "@/lib/retrieval/search";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
 
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
+  const rateLimit = await checkRateLimit("search", session?.user?.id ?? null, request.headers);
+  if (!rateLimit.allowed) return rateLimitResponse(rateLimit.retryAfterSeconds);
   if (!session?.user) return Response.json({ error: "Please sign in to search your resources." }, { status: 401 });
 
   const payload: unknown = await request.json().catch(() => null);
