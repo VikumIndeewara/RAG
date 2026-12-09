@@ -1,5 +1,9 @@
-
-fastapi
-uvicorn[standard]
-python-multipart
-openai
+# Direct dependencies, pinned to the versions tested locally.
+# torch/torchvision are installed separately in the Dockerfile from the CPU-only index.
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+docling==2.154.0
+tiktoken==0.14.0
+google-genai==3.8.0
+openai==3.62.2

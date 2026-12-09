@@ -1,9 +1,11 @@
+import asyncio
 import hmac
 import os
 import tempfile
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from parser import converter
 from chunker import create_chunks
@@ -13,7 +15,22 @@ app = FastAPI()
 
 MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 
-PROCESSOR_TOKEN = os.getenv("PDF_PROCESSOR_TOKEN", "")
+PROCESSOR_TOKEN = os.getenv("PDF_PROCESSOR_TOKEN", "").strip()
+
+# Docling conversion is CPU-bound and blocking. Run it on a worker thread so
+# /embed (search queries) stays responsive, and allow one conversion at a time
+# per instance to bound memory use; Cloud Run scales out for more throughput.
+_conversion_lock = asyncio.Lock()
+
+
+def _convert_and_chunk(path: str):
+    doc = converter.convert(path).document
+    return doc, create_chunks(doc)
+
+
+async def convert_pdf(path: str):
+    async with _conversion_lock:
+        return await run_in_threadpool(_convert_and_chunk, path)
 
 
 def require_processor_token(x_processor_token: str = Header(default="")):
@@ -38,7 +55,7 @@ def home():
 @app.post("/embed", dependencies=[Depends(require_processor_token)])
 async def embed_query(request: EmbedRequest):
     try:
-        vectors = await create_embeddings([request.text])
+        vectors = await create_embeddings([request.text], task="query")
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     return {"embedding": vectors[0]}
@@ -78,11 +95,7 @@ async def process_pdf(file: UploadFile = File(...)):
             temp_file.write(content)
             temp_path = temp_file.name
 
-        result = converter.convert(temp_path)
-
-        doc = result.document
-
-        chunks = create_chunks(doc)
+        doc, chunks = await convert_pdf(temp_path)
         if not chunks:
             raise ValueError("No readable text was found in this PDF")
 
@@ -130,8 +143,7 @@ async def extract_pdf(file: UploadFile = File(...)):
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as temp_file:
             temp_file.write(content)
             temp_path = temp_file.name
-        doc = converter.convert(temp_path).document
-        chunks = create_chunks(doc)
+        doc, chunks = await convert_pdf(temp_path)
         if not chunks:
             raise ValueError("No readable text was found in this PDF")
         return {"filename": file.filename, "page_count": len(doc.pages), "chunks": chunks}

@@ -55,4 +55,4 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: python -m py_compile main.py parser.py chunker.py embeddings.py
+      - run: python -m py_compile main.py parser.py chunker.py embeddings.py warmup.py

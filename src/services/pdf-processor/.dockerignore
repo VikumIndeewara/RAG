@@ -1,0 +1,11 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+embeddings101.py
+README.md
+Dockerfile
+.dockerignore
+.gcloudignore
