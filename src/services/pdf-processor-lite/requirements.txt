@@ -1,0 +1,9 @@
+# pypdf text extraction only, no Docling or PyTorch. Pinned to the same versions
+# as ../pdf-processor/requirements.txt where they overlap.
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+pypdf==7.3.1
+tiktoken==0.14.0
+google-genai==3.8.0
+openai==3.62.2

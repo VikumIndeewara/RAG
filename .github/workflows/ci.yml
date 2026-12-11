@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: src/services/pdf-processor
+        working-directory: src/services
     steps:
       - uses: actions/checkout@v4
 
@@ -55,4 +55,4 @@ jobs:
         with:
           python-version: "3.12"
 
-      - run: python -m py_compile main.py parser.py chunker.py embeddings.py warmup.py
+      - run: python -m py_compile pdf-processor/*.py pdf-processor-lite/*.py

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/brand-logo";
+import { ExtractionSettings } from "./extraction-settings";
 
 type Metrics = {
   users: number;
@@ -164,6 +165,7 @@ export function AdminDashboard() {
         {cards.map((card) => <article className="admin-metric-card" key={card.key}><p>{card.label}</p><strong>{metrics?.[card.key].toLocaleString() ?? "—"}</strong><span>{card.detail}</span></article>)}
       </div>}
       {updatedAt && <p className="admin-updated">Updated {new Date(updatedAt).toLocaleString()}</p>}
+      <ExtractionSettings />
       <section className="admin-import-section" aria-labelledby="bulk-import-title">
         <div><p className="admin-eyebrow">BACKGROUND INDEXING</p><h2 id="bulk-import-title">Import PDFs from Google Drive</h2>
           <p className="admin-description">Paste a shared folder link. PDFs are indexed for all users in the background, three at a time.</p></div>

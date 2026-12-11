@@ -5,6 +5,8 @@ import { useRef, useState } from "react";
 import { authClient } from "@/lib/auth/auth-client";
 import { ThemeToggle } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
+import { ExtractionBadge } from "@/components/extraction-badge";
+import { EXTRACTION_METHOD_INFO, isExtractionMethod, type ExtractionMethod } from "@/lib/processor/extraction-methods";
 
 type UploadState = "idle" | "uploading" | "processing" | "success" | "error";
 
@@ -19,6 +21,7 @@ export default function UploadPage() {
   const [state, setState] = useState<UploadState>("idle");
   const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState("");
+  const [extraction, setExtraction] = useState<{ method: ExtractionMethod; fallbackReason: string | null } | null>(null);
   const [dragging, setDragging] = useState(false);
 
   function chooseFile(candidate?: File) {
@@ -46,11 +49,12 @@ export default function UploadPage() {
     setState("uploading");
     setProgress(0);
     setMessage("");
+    setExtraction(null);
     const formData = new FormData();
     formData.append("file", file);
 
     try {
-      const result = await new Promise<{ response: Response; body: { error?: string; chunkCount?: number } }>((resolve, reject) => {
+      const result = await new Promise<{ response: Response; body: { error?: string; chunkCount?: number; extractionMethod?: unknown; fallbackReason?: unknown } }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open("POST", "/api/upload");
         xhr.responseType = "json";
@@ -70,6 +74,12 @@ export default function UploadPage() {
       setProgress(100);
       setState("success");
       setMessage(`${file.name} is ready. ${result.body.chunkCount ?? 0} searchable sections added.`);
+      if (isExtractionMethod(result.body.extractionMethod)) {
+        setExtraction({
+          method: result.body.extractionMethod,
+          fallbackReason: typeof result.body.fallbackReason === "string" ? result.body.fallbackReason : null,
+        });
+      }
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
     } catch (error) {
@@ -122,6 +132,10 @@ export default function UploadPage() {
             )}
 
             {message && <p className={`upload-message ${state}`} role={state === "error" ? "alert" : "status"}>{message}</p>}
+            {state === "success" && extraction && <p className="upload-extraction">
+              <ExtractionBadge method={extraction.method} /> Read with {EXTRACTION_METHOD_INFO[extraction.method].label}: {EXTRACTION_METHOD_INFO[extraction.method].description}
+              {extraction.fallbackReason && <small> Docling wasn&apos;t available, so pypdf was used. {extraction.fallbackReason}</small>}
+            </p>}
 
             <button className="upload-submit" type="button" onClick={uploadFile} disabled={!file || busy}>
               {state === "uploading" ? "Uploading…" : state === "processing" ? "Preparing your notes…" : "Upload PDF"}

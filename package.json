@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --test src/app/api/upload/upload-validation.test.mjs",
+    "test": "node --experimental-strip-types --test src/app/api/upload/upload-validation.test.mjs src/lib/processor/extraction.test.mjs",
     "lint": "eslint",
     "db:migrate": "drizzle-kit migrate",
     "db:generate": "drizzle-kit generate",
