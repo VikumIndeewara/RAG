@@ -11,6 +11,7 @@ import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
 import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
 import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
+import { summarizeExtraction } from "@/lib/processor/extraction-methods";
 
 export const maxDuration = 300;
 
@@ -93,7 +94,7 @@ export async function POST(request: Request) {
   async function saveAnswer(
     answer: string,
     model: string | null = null,
-    metadata: { results: unknown[]; citations: unknown[] } = { results: [], citations: [] },
+    metadata: { results: unknown[]; citations: unknown[]; extraction?: unknown[] } = { results: [], citations: [] },
   ) {
     await db.insert(conversationMessages).values({ id: randomUUID(), conversationId, role: "assistant", content: answer, model, metadata, createdAt: new Date() });
     await db.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId));
@@ -115,6 +116,11 @@ export async function POST(request: Request) {
       searchChatAttachmentChunks({ userId: session.user.id, attachmentIds: pdfAttachmentIds, query: standaloneQuestion }),
     ]);
     const attachmentContext = formatChatAttachmentContext(attachmentPassages);
+    // Which library read the PDFs this answer draws on, shown under the answer.
+    const extraction = summarizeExtraction([
+      ...results.map(({ source }) => ({ name: source.title, method: source.extractionMethod })),
+      ...attachmentPassages.map((passage) => ({ name: passage.filename, method: passage.extractionMethod })),
+    ]);
     if (!results.length && !attachmentPassages.length && !imageAttachments.length) {
       const answer = "No relevant material found in your resources.";
       await saveAnswer(answer);
@@ -138,12 +144,13 @@ export async function POST(request: Request) {
       conversationHistory: conversationMemory.messages,
       requestedModel: model,
     });
-    await saveAnswer(groundedAnswer.answer, groundedAnswer.model, { results, citations: groundedAnswer.citations });
+    await saveAnswer(groundedAnswer.answer, groundedAnswer.model, { results, citations: groundedAnswer.citations, extraction });
     return Response.json({
       conversationId,
       results,
       answer: groundedAnswer.answer,
       citations: groundedAnswer.citations,
+      extraction,
       model: groundedAnswer.model,
       relevanceThreshold: DEFAULT_RELEVANCE_THRESHOLD,
       noRelevantMaterial: results.length === 0 && attachmentPassages.length === 0 && imageAttachments.length === 0,

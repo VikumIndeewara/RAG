@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/app/db/db";
 import { embedText } from "./embedding";
+import { isExtractionMethod, type ExtractionMethod } from "@/lib/processor/extraction-methods";
 
 export const DEFAULT_RELEVANCE_THRESHOLD = 0.40;
 const CANDIDATE_LIMIT = 100;
@@ -22,6 +23,8 @@ export type RetrievedChunk = {
     pageStart: number | null;
     pageEnd: number | null;
     headingPath: string[];
+    /** Library that extracted the document's text, if known. */
+    extractionMethod: ExtractionMethod | null;
   };
 };
 
@@ -40,6 +43,7 @@ type SearchRow = {
   page_start: number | null;
   page_end: number | null;
   heading_path: string[] | null;
+  extraction_method: string | null;
 };
 
 export type SearchOptions = {
@@ -102,7 +106,8 @@ export async function searchRelevantChunks({
              c.start_position,
              c.page_start,
              c.page_end,
-             c.heading_path
+             c.heading_path,
+             d.extraction_method
       FROM candidate_ids ids
       JOIN chunks c ON c.id = ids.id
       JOIN documents d ON d.id = c.document_id AND d.status = 'indexed'
@@ -120,7 +125,7 @@ export async function searchRelevantChunks({
              ELSE 0
            END) AS relevance_score,
            document_id, title, original_filename, source_url, has_source_file,
-           page_start, page_end, heading_path
+           page_start, page_end, heading_path, extraction_method
     FROM normalized
     WHERE semantic_score >= ${threshold}
     ORDER BY relevance_score DESC, semantic_score DESC, id
@@ -143,6 +148,7 @@ export async function searchRelevantChunks({
       pageStart: row.page_start,
       pageEnd: row.page_end,
       headingPath: row.heading_path ?? [],
+      extractionMethod: isExtractionMethod(row.extraction_method) ? row.extraction_method : null,
     },
   }));
 }

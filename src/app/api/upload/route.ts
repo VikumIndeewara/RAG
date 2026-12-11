@@ -5,7 +5,7 @@ import { auth } from "@/lib/auth/auth";
 import { db } from "@/app/db/db";
 import { chunks } from "@/app/db/schemas/chunk-schema";
 import { documents } from "@/app/db/schemas/document-schema";
-import { processorFetch } from "@/lib/processor/client";
+import { runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
 
 export async function POST(request: Request) {
@@ -35,16 +35,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
   }
 
-  const processorForm = new FormData();
-  processorForm.append("file", file, file.name);
-
-  let response: Response;
+  let processorRun: PdfProcessorRun;
   try {
-    response = await processorFetch("/process-pdf", {
-      method: "POST",
-      body: processorForm,
-      signal: AbortSignal.timeout(180_000),
-    });
+    processorRun = await runPdfProcessor("/process-pdf", file, file.name);
   } catch {
     return Response.json(
       { error: "The PDF processing service is unavailable. Please try again shortly." },
@@ -52,7 +45,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const result: unknown = await response.json().catch(() => null);
+  const { response, payload: result, method: extractionMethod, fallbackReason } = processorRun;
   if (!response.ok) {
     const detail =
       typeof result === "object" && result !== null && "detail" in result &&
@@ -108,6 +101,7 @@ export async function POST(request: Request) {
       sourceData,
       contentHash,
       pageCount: documentPageCount,
+      extractionMethod,
     });
     for (let start = 0; start < rows.length; start += 50) {
       await db.insert(chunks).values(rows.slice(start, start + 50));
@@ -123,5 +117,5 @@ export async function POST(request: Request) {
     return Response.json({ error: "The document was processed but could not be saved. Please try again." }, { status: 500 });
   }
 
-  return Response.json({ filename: file.name, chunkCount: rows.length });
+  return Response.json({ filename: file.name, chunkCount: rows.length, extractionMethod, fallbackReason });
 }

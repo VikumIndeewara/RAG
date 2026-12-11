@@ -1,14 +1,20 @@
 name: PDF processor image
 
+# Builds and smoke-tests both processor images. On main, pushes them to Docker Hub:
+#   <user>/pdf-processor       src/services/pdf-processor       Docling (run locally, behind a tunnel)
+#   <user>/pdf-processor-lite  src/services/pdf-processor-lite  pypdf   (hosted, e.g. on Render)
+
 on:
   pull_request:
     paths:
       - "src/services/pdf-processor/**"
+      - "src/services/pdf-processor-lite/**"
       - ".github/workflows/processor-image.yml"
   push:
     branches: [main]
     paths:
       - "src/services/pdf-processor/**"
+      - "src/services/pdf-processor-lite/**"
       - ".github/workflows/processor-image.yml"
   workflow_dispatch:
 
@@ -19,9 +25,12 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CI_TOKEN: ci-placeholder-token-not-used-anywhere-0000000
+
 jobs:
-  build:
-    name: Build and smoke-test image
+  docling:
+    name: Docling image
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -32,9 +41,7 @@ jobs:
 
       - name: Start container
         run: |
-          docker run -d --name processor -p 8080:8080 \
-            -e PDF_PROCESSOR_TOKEN=ci-placeholder-token-not-used-anywhere-0000000 \
-            pdf-processor:ci
+          docker run -d --name processor -p 8080:8080 -e PDF_PROCESSOR_TOKEN="$CI_TOKEN" pdf-processor:ci
           for i in $(seq 1 60); do
             curl -fsS http://localhost:8080/ && exit 0
             sleep 2
@@ -44,13 +51,13 @@ jobs:
 
       - name: Extract a PDF offline with the baked-in models
         run: |
-          docker exec processor python -c "import warmup; open('/tmp/w.pdf','wb').write(warmup.minimal_pdf())"
-          docker cp processor:/tmp/w.pdf ./w.pdf
-          status=$(curl -s -o out.json -w '%{http_code}' \
-            -H 'x-processor-token: ci-placeholder-token-not-used-anywhere-0000000' \
+          curl -fsS http://localhost:8080/ | grep -q '"extractor":"docling"'
+          python3 -c "import sys; sys.path.insert(0, 'src/services/pdf-processor'); import sample_pdf; open('w.pdf', 'wb').write(sample_pdf.minimal_pdf())"
+          status=$(curl -s -o out.json -w '%{http_code}' -H "x-processor-token: $CI_TOKEN" \
             -F 'file=@w.pdf;type=application/pdf' http://localhost:8080/extract-pdf)
           cat out.json; echo
           test "$status" = 200
+          grep -q '"extractor":"docling"' out.json
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/embed-batch)" = 401
 
       # Only main publishes; pull requests stop after the smoke test.
@@ -69,6 +76,72 @@ jobs:
           docker tag pdf-processor:ci "$IMAGE:latest"
           docker tag pdf-processor:ci "$IMAGE:sha-$GITHUB_SHA"
           docker push --all-tags "$IMAGE"
+
+      - name: Container logs
+        if: always()
+        run: docker logs processor || true
+
+  lite:
+    name: Lite (pypdf) image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # Both services write vectors to one database, so they must embed identically.
+      - name: Check embeddings.py matches the Docling service
+        run: diff -u src/services/pdf-processor/embeddings.py src/services/pdf-processor-lite/embeddings.py
+
+      - name: Build image
+        run: docker build -t pdf-processor-lite:ci src/services/pdf-processor-lite
+
+      - name: Start container with a 512 MB memory limit
+        run: |
+          docker run -d --name processor --memory 512m -p 8080:8080 -e PDF_PROCESSOR_TOKEN="$CI_TOKEN" pdf-processor-lite:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:8080/ && exit 0
+            sleep 1
+          done
+          docker logs processor
+          exit 1
+
+      - name: Extract a PDF
+        run: |
+          curl -fsS http://localhost:8080/ | grep -q '"extractor":"pypdf"'
+          python3 -c "import sys; sys.path.insert(0, 'src/services/pdf-processor'); import sample_pdf; open('w.pdf', 'wb').write(sample_pdf.minimal_pdf())"
+          status=$(curl -s -o out.json -w '%{http_code}' -H "x-processor-token: $CI_TOKEN" \
+            -F 'file=@w.pdf;type=application/pdf' http://localhost:8080/extract-pdf)
+          cat out.json; echo
+          test "$status" = 200
+          grep -q '"extractor":"pypdf"' out.json
+          grep -q 'Warm-up document' out.json
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/embed-batch)" = 401
+
+      - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image
+        if: github.ref == 'refs/heads/main'
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/pdf-processor-lite
+        run: |
+          docker tag pdf-processor-lite:ci "$IMAGE:latest"
+          docker tag pdf-processor-lite:ci "$IMAGE:sha-$GITHUB_SHA"
+          docker push --all-tags "$IMAGE"
+
+      # Optional: set the RENDER_DEPLOY_HOOK_URL secret to redeploy Render after each push.
+      - name: Redeploy on Render
+        if: github.ref == 'refs/heads/main'
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "RENDER_DEPLOY_HOOK_URL is not set; skipping."; exit 0; fi
+          curl -fsS -X POST "$HOOK" > /dev/null
+          echo "Render deploy triggered."
 
       - name: Container logs
         if: always()

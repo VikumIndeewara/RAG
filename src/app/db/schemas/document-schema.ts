@@ -30,6 +30,8 @@ export const documents = pgTable(
     sourceData: bytea("source_data"),
     contentHash: text("content_hash"),
     pageCount: integer("page_count"),
+    // "docling" or "pypdf"; null for documents that are not PDFs.
+    extractionMethod: text("extraction_method"),
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (table) => [

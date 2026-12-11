@@ -17,6 +17,6 @@ export const conversationMessages = pgTable("conversation_messages", {
   role: text("role").notNull(),
   content: text("content").notNull(),
   model: text("model"),
-  metadata: jsonb("metadata").$type<{ results: unknown[]; citations: unknown[] }>(),
+  metadata: jsonb("metadata").$type<{ results: unknown[]; citations: unknown[]; extraction?: unknown[] }>(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [index("conversation_messages_conversation_created_idx").on(table.conversationId, table.createdAt)]);

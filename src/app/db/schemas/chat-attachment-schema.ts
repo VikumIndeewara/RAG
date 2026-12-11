@@ -24,6 +24,8 @@ export const chatAttachments = pgTable("chat_attachments", {
   filename: text("filename").notNull(),
   mimeType: text("mime_type").notNull().default("application/pdf"),
   imageData: bytea("image_data"),
+  // "docling" or "pypdf" for PDFs; null for images.
+  extractionMethod: text("extraction_method"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [index("chat_attachments_user_created_idx").on(table.userId, table.createdAt)]);
 

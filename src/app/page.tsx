@@ -7,6 +7,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { authClient } from "@/lib/auth/auth-client";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
+import { ExtractionNote } from "@/components/extraction-badge";
+import { EXTRACTION_METHOD_INFO, isExtractionSummary, type ExtractionMethod, type ExtractionSummary } from "@/lib/processor/extraction-methods";
 import { ThemeToggle, useTheme } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
 
@@ -46,12 +48,13 @@ type SearchResult = {
     pageStart: number | null;
     pageEnd: number | null;
     headingPath: string[];
+    extractionMethod?: ExtractionMethod | null;
   };
 };
 type Citation = SearchResult["source"] & { citationId: string };
 type AvailableModel = { id: string; name: string };
-type ChatAttachment = { id: string; conversationId: string | null; filename: string; mimeType: string; kind: "pdf" | "image"; chunkCount?: number; file?: File };
-type ChatMessage = { id: string | number; role: "user" | "assistant"; text: string; results?: SearchResult[]; citations?: Citation[]; model?: string };
+type ChatAttachment = { id: string; conversationId: string | null; filename: string; mimeType: string; kind: "pdf" | "image"; chunkCount?: number; extractionMethod?: ExtractionMethod; file?: File };
+type ChatMessage = { id: string | number; role: "user" | "assistant"; text: string; results?: SearchResult[]; citations?: Citation[]; extraction?: ExtractionSummary; model?: string };
 type ConversationSummary = { id: string; topic: string; updatedAt: string };
 type DeleteConfirmation = { type: "conversation"; conversation: ConversationSummary } | { type: "all" };
 
@@ -194,7 +197,7 @@ export default function Home() {
     setNotice("");
     try {
       const response = await fetch(`/api/chat/conversations/${encodeURIComponent(conversation.id)}`, { cache: "no-store" });
-      const payload = await readJson<{ conversation?: { id: string; topic: string }; messages?: Array<{ id: string; role: string; text: string; model: string | null; metadata?: { results?: SearchResult[]; citations?: Citation[] } | null }>; error?: string }>(response);
+      const payload = await readJson<{ conversation?: { id: string; topic: string }; messages?: Array<{ id: string; role: string; text: string; model: string | null; metadata?: { results?: SearchResult[]; citations?: Citation[]; extraction?: unknown } | null }>; error?: string }>(response);
       if (!response.ok) throw new Error(payload.error ?? "Could not load this conversation.");
       if (chatViewVersion.current === requestViewVersion) {
         setActiveConversationId(payload.conversation!.id);
@@ -206,6 +209,7 @@ export default function Home() {
           model: message.model ?? undefined,
           results: message.metadata?.results,
           citations: message.metadata?.citations,
+          extraction: isExtractionSummary(message.metadata?.extraction) ? message.metadata.extraction : undefined,
         })));
         setPreviewSource(null);
       }
@@ -295,7 +299,7 @@ export default function Home() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ query: text, model: selectedModel || undefined, conversationId: activeConversationId || undefined, attachmentIds: preparedAttachments.map(({ id }) => id) }),
       });
-      const payload = await readJson<{ results?: SearchResult[]; answer?: string; citations?: Citation[]; model?: string; conversationId?: string; error?: string }>(response);
+      const payload = await readJson<{ results?: SearchResult[]; answer?: string; citations?: Citation[]; extraction?: unknown; model?: string; conversationId?: string; error?: string }>(response);
       if (payload.conversationId) {
         preparedAttachments = preparedAttachments.map((attachment) => ({ ...attachment, conversationId: attachment.conversationId ?? payload.conversationId! }));
         setAttached(preparedAttachments);
@@ -313,6 +317,7 @@ export default function Home() {
           text: payload.answer ?? (results.length ? "I couldn't generate an answer from the retrieved notes." : "No relevant material found in your resources."),
           results,
           citations: payload.citations ?? [],
+          extraction: isExtractionSummary(payload.extraction) ? payload.extraction : undefined,
           model: payload.model,
         }]);
       if (chatViewVersion.current === requestViewVersion) setAttached([]);
@@ -454,6 +459,7 @@ export default function Home() {
                     const source = message.citations?.find((citation) => citation.citationId === citationId);
                     if (source) setPreviewSource(source);
                   }} />
+                  <ExtractionNote summary={message.extraction} />
                   {!!message.results?.length && <details className="sources-disclosure">
                     <summary><span>Sources</span><span className="source-count">{message.results.length} {message.results.length === 1 ? "passage" : "passages"}</span><Icon name="chevron" size={15} /></summary>
                     <div className="source-list">{message.results.map((result, index) => {
@@ -483,7 +489,7 @@ export default function Home() {
                 <span className="attachment-upload-details"><strong>{uploadingAttachmentName || "Preparing attachment…"}</strong><span>Uploading and preparing your attachment</span><span className="attachment-upload-track"><i /></span></span>
                 <span className="attachment-upload-state"><span className="attachment-upload-spinner" />Processing</span>
               </div>}
-              {attached.length > 0 && <div className="attachment-list">{attached.map((attachment) => <span className="attachment-chip" key={attachment.id} title={attachment.chunkCount ? `${attachment.filename} · ${attachment.chunkCount} passages` : `${attachment.filename} · ready to send`}>{attachment.kind === "image" ? "▧ " : ""}{attachment.filename}<button type="button" aria-label={`Remove ${attachment.filename}`} disabled={isSearching || uploadingAttachments} onClick={() => removeAttachment(attachment)}><Icon name="close" size={12} /><span>Remove</span></button></span>)}</div>}
+              {attached.length > 0 && <div className="attachment-list">{attached.map((attachment) => <span className="attachment-chip" key={attachment.id} title={attachment.chunkCount ? `${attachment.filename} · ${attachment.chunkCount} passages${attachment.extractionMethod ? ` · read with ${EXTRACTION_METHOD_INFO[attachment.extractionMethod].label} (${EXTRACTION_METHOD_INFO[attachment.extractionMethod].summary.toLowerCase()})` : ""}` : `${attachment.filename} · ready to send`}>{attachment.kind === "image" ? "▧ " : ""}{attachment.filename}<button type="button" aria-label={`Remove ${attachment.filename}`} disabled={isSearching || uploadingAttachments} onClick={() => removeAttachment(attachment)}><Icon name="close" size={12} /><span>Remove</span></button></span>)}</div>}
               <textarea ref={inputRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={2} aria-label="Message SOR Study Assistant" placeholder="Ask anything about your resources..." disabled={loadingConversation || isSearching || uploadingAttachments} />
               <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif" multiple disabled={isSearching || loadingConversation || uploadingAttachments} onChange={(event) => void handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add PDF or image attachments" title={uploadingAttachments ? "Preparing attachments" : "Add PDFs or images (under 5 MB each)"} disabled={isSearching || loadingConversation || uploadingAttachments} onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">{uploadingAttachments ? "Preparing attachments…" : "Enter to send"}</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || uploadingAttachments || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
             </form>

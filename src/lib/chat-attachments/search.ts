@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/app/db/db";
 import { embedText } from "@/lib/retrieval/embedding";
+import { isExtractionMethod, type ExtractionMethod } from "@/lib/processor/extraction-methods";
 
 export type ChatAttachmentPassage = {
   id: string;
@@ -11,6 +12,7 @@ export type ChatAttachmentPassage = {
   pageStart: number | null;
   pageEnd: number | null;
   similarity: number;
+  extractionMethod: ExtractionMethod | null;
 };
 
 type AttachmentSearchRow = {
@@ -22,6 +24,7 @@ type AttachmentSearchRow = {
   page_start: number | null;
   page_end: number | null;
   similarity: number | string;
+  extraction_method: string | null;
 };
 
 /** Search only the signed-in user's explicitly selected chat attachments. */
@@ -47,7 +50,7 @@ export async function searchChatAttachmentChunks({
   const result = await db.execute(sql`
     WITH query_data AS (SELECT ${vectorLiteral}::vector AS embedding),
     ranked AS (
-      SELECT c.id, c.attachment_id, a.filename, c.text, c.chunk_index,
+      SELECT c.id, c.attachment_id, a.filename, a.extraction_method, c.text, c.chunk_index,
              c.page_start, c.page_end, c.embedding <=> q.embedding AS distance,
              row_number() OVER (PARTITION BY c.attachment_id ORDER BY c.embedding <=> q.embedding, c.id) AS attachment_rank
       FROM chat_attachment_chunks c
@@ -55,7 +58,7 @@ export async function searchChatAttachmentChunks({
       CROSS JOIN query_data q
       WHERE c.user_id = ${userId} AND c.attachment_id IN (${idParameters})
     )
-    SELECT id, attachment_id, filename, text, chunk_index, page_start, page_end,
+    SELECT id, attachment_id, filename, extraction_method, text, chunk_index, page_start, page_end,
            greatest(0, least(1, 1 - distance)) AS similarity
     FROM ranked
     WHERE attachment_rank <= 4
@@ -72,6 +75,7 @@ export async function searchChatAttachmentChunks({
     pageStart: row.page_start,
     pageEnd: row.page_end,
     similarity: Number(row.similarity),
+    extractionMethod: isExtractionMethod(row.extraction_method) ? row.extraction_method : null,
   }));
 }
 

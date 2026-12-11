@@ -6,7 +6,7 @@ import { chatAttachmentChunks, chatAttachments } from "@/app/db/schemas/chat-att
 import { conversations } from "@/app/db/schemas/conversation-schema";
 import { auth } from "@/lib/auth/auth";
 import { getProcessorChunks } from "@/app/api/upload/upload-validation";
-import { processorFetch } from "@/lib/processor/client";
+import { runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
 
 export const maxDuration = 240;
 
@@ -70,20 +70,14 @@ export async function POST(request: Request) {
     return Response.json({ error: "This file is not a valid PDF." }, { status: 400 });
   }
 
-  const processorForm = new FormData();
-  processorForm.append("file", file, file.name);
-  let processorResponse: Response;
+  let processorRun: PdfProcessorRun;
   try {
-    processorResponse = await processorFetch("/process-pdf", {
-      method: "POST",
-      body: processorForm,
-      signal: AbortSignal.timeout(180_000),
-    });
+    processorRun = await runPdfProcessor("/process-pdf", file, file.name);
   } catch {
     return Response.json({ error: "The PDF processing service is unavailable. Please try again shortly." }, { status: 502 });
   }
 
-  const processedPayload: unknown = await processorResponse.json().catch(() => null);
+  const { response: processorResponse, payload: processedPayload, method: extractionMethod } = processorRun;
   if (!processorResponse.ok) {
     const detail = typeof processedPayload === "object" && processedPayload !== null && "detail" in processedPayload && typeof processedPayload.detail === "string"
       ? processedPayload.detail
@@ -110,7 +104,7 @@ export async function POST(request: Request) {
   });
 
   try {
-    await db.insert(chatAttachments).values({ id: attachmentId, userId: session.user.id, conversationId: typeof conversationId === "string" ? conversationId : null, filename: file.name, mimeType: file.type });
+    await db.insert(chatAttachments).values({ id: attachmentId, userId: session.user.id, conversationId: typeof conversationId === "string" ? conversationId : null, filename: file.name, mimeType: file.type, extractionMethod });
     for (let start = 0; start < rows.length; start += 50) {
       await db.insert(chatAttachmentChunks).values(rows.slice(start, start + 50));
     }
@@ -120,7 +114,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "The PDF was processed but could not be saved. Please try again." }, { status: 500 });
   }
 
-  return Response.json({ attachment: { id: attachmentId, conversationId: typeof conversationId === "string" ? conversationId : null, filename: file.name, chunkCount: rows.length, mimeType: file.type, kind: "pdf" } });
+  return Response.json({ attachment: { id: attachmentId, conversationId: typeof conversationId === "string" ? conversationId : null, filename: file.name, chunkCount: rows.length, mimeType: file.type, kind: "pdf", extractionMethod } });
 }
 
 function hasImageSignature(bytes: Buffer, mimeType: string) {

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ExtractionBadge } from "@/components/extraction-badge";
+import { EXTRACTION_METHOD_INFO, type ExtractionMethod } from "@/lib/processor/extraction-methods";
 
 export type PreviewSource = {
   documentId: string;
@@ -10,6 +12,7 @@ export type PreviewSource = {
   pageEnd: number | null;
   sourceUrl: string | null;
   hasSourceFile: boolean;
+  extractionMethod?: ExtractionMethod | null;
 };
 
 export function SourceLink({ source, onOpen }: { source: PreviewSource; onOpen: (source: PreviewSource) => void }) {
@@ -19,7 +22,7 @@ export function SourceLink({ source, onOpen }: { source: PreviewSource; onOpen: 
 
   return <button className="source-open-link" type="button" onClick={() => onOpen(source)}>
     <span className="source-open-title">{source.title}</span>
-    <span className="source-open-meta">{source.filename}{pageLabel ? ` · ${pageLabel}` : ""}</span>
+    <span className="source-open-meta">{source.filename}{pageLabel ? ` · ${pageLabel}` : ""} <ExtractionBadge method={source.extractionMethod} /></span>
     <span className="source-open-action">Preview source ↗</span>
   </button>;
 }
@@ -53,6 +56,7 @@ export function SourcePreviewPanel({ source, onClose }: { source: PreviewSource 
           <span className="source-panel-eyebrow">SOURCE PREVIEW</span>
           <h2 id="source-preview-title">{source.title}</h2>
           <p>{source.filename}{source.pageStart ? ` · page ${source.pageStart}${source.pageEnd && source.pageEnd !== source.pageStart ? `–${source.pageEnd}` : ""}` : ""}</p>
+          {source.extractionMethod && <p className="source-panel-extraction"><ExtractionBadge method={source.extractionMethod} /> {EXTRACTION_METHOD_INFO[source.extractionMethod].description}</p>}
         </div>
         <button className="source-panel-close" type="button" aria-label="Close source preview" onClick={onClose}>×</button>
       </header>

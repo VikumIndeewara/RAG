@@ -6,6 +6,8 @@ import { chunks } from "@/app/db/schemas/chunk-schema";
 import { documents } from "@/app/db/schemas/document-schema";
 import { downloadDrivePdf, listDrivePdfs } from "@/lib/bulkUpload/google-drive";
 import { processorFetch } from "@/lib/processor/client";
+import { runPdfProcessor } from "@/lib/processor/extraction";
+import type { ExtractionMethod } from "@/lib/processor/extraction-methods";
 
 const MAX_PARALLEL_PDFS = 3;
 const MAX_ATTEMPTS = 3;
@@ -109,13 +111,16 @@ async function processOneDrivePdf(fileRowId: string) {
 
       await db.delete(chunks).where(eq(chunks.documentId, documentId));
       if (existingImport) {
-        await db.update(documents).set({ status: "processing", sourceData, contentHash, pageCount: extracted.pageCount })
+        await db.update(documents).set({
+          status: "processing", sourceData, contentHash, pageCount: extracted.pageCount, extractionMethod: extracted.method,
+        })
           .where(eq(documents.id, documentId));
       } else {
         await db.insert(documents).values({
           id: documentId, userId: null, title: file.filename.replace(/\.pdf$/i, ""),
           originalFilename: file.filename, sourceData, sourceUrl: `https://drive.google.com/file/d/${file.driveFileId}/view`,
           driveFileId: file.driveFileId, contentHash, pageCount: extracted.pageCount, status: "processing",
+          extractionMethod: extracted.method,
         });
       }
 
@@ -145,18 +150,16 @@ async function processOneDrivePdf(fileRowId: string) {
   return { ok: false as const, error: "PDF indexing failed after retries." };
 }
 
-async function extractPdf(sourceData: Buffer, filename: string): Promise<{ pageCount: number | null; chunks: ExtractedChunk[] }> {
-  const form = new FormData();
-  form.append("file", new Blob([new Uint8Array(sourceData)], { type: "application/pdf" }), filename);
-  const response = await processorFetch("/extract-pdf", {
-    method: "POST", body: form, signal: AbortSignal.timeout(180_000),
-  });
-  const payload = await response.json().catch(() => null) as { detail?: string; chunks?: ExtractedChunk[]; page_count?: number } | null;
+async function extractPdf(sourceData: Buffer, filename: string): Promise<{ pageCount: number | null; chunks: ExtractedChunk[]; method: ExtractionMethod }> {
+  const { response, payload: rawPayload, method } = await runPdfProcessor(
+    "/extract-pdf", new Blob([new Uint8Array(sourceData)], { type: "application/pdf" }), filename,
+  );
+  const payload = rawPayload as { detail?: string; chunks?: ExtractedChunk[]; page_count?: number } | null;
   if (!response.ok) throw Object.assign(new Error(payload?.detail ?? "PDF text extraction failed."), { status: response.status });
   if (!payload?.chunks?.length || payload.chunks.some((chunk) => typeof chunk.content !== "string" || !chunk.content.trim())) {
     throw new Error("The PDF processor returned no readable chunks.");
   }
-  return { chunks: payload.chunks, pageCount: Number.isInteger(payload.page_count) ? payload.page_count! : null };
+  return { chunks: payload.chunks, pageCount: Number.isInteger(payload.page_count) ? payload.page_count! : null, method };
 }
 
 async function generateEmbeddings(texts: string[]): Promise<number[][]> {

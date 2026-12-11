@@ -7,9 +7,12 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from parser import converter
-from chunker import create_chunks
 from embeddings import create_embeddings
+from docling_extractor import extract
+
+# Reported by GET / and every extraction response. The lightweight pypdf
+# service lives in ../pdf-processor-lite and shares this API.
+EXTRACTOR = "docling"
 
 app = FastAPI()
 
@@ -17,20 +20,17 @@ MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
 
 PROCESSOR_TOKEN = os.getenv("PDF_PROCESSOR_TOKEN", "").strip()
 
-# Docling conversion is CPU-bound and blocking. Run it on a worker thread so
-# /embed (search queries) stays responsive, and allow one conversion at a time
-# per instance to bound memory use; Cloud Run scales out for more throughput.
+# Extraction is CPU-bound and blocking. Run it on a worker thread so /embed
+# (search queries) stays responsive, and allow one conversion at a time per
+# instance to bound memory use.
 _conversion_lock = asyncio.Lock()
 
-
-def _convert_and_chunk(path: str):
-    doc = converter.convert(path).document
-    return doc, create_chunks(doc)
+NO_TEXT_MESSAGE = "No readable text was found in this PDF."
 
 
-async def convert_pdf(path: str):
+async def convert_pdf(path: str) -> tuple[int, list[dict]]:
     async with _conversion_lock:
-        return await run_in_threadpool(_convert_and_chunk, path)
+        return await run_in_threadpool(extract, path)
 
 
 def require_processor_token(x_processor_token: str = Header(default="")):
@@ -49,7 +49,7 @@ class EmbedBatchRequest(BaseModel):
 
 @app.get("/")
 def home():
-    return {"message": "PDF Processor API is running"}
+    return {"message": "PDF Processor API is running", "extractor": EXTRACTOR}
 
 
 @app.post("/embed", dependencies=[Depends(require_processor_token)])
@@ -95,9 +95,9 @@ async def process_pdf(file: UploadFile = File(...)):
             temp_file.write(content)
             temp_path = temp_file.name
 
-        doc, chunks = await convert_pdf(temp_path)
+        page_count, chunks = await convert_pdf(temp_path)
         if not chunks:
-            raise ValueError("No readable text was found in this PDF")
+            raise HTTPException(status_code=422, detail=NO_TEXT_MESSAGE)
 
         embeddings = await create_embeddings([chunk["content"] for chunk in chunks])
         for chunk, embedding in zip(chunks, embeddings):
@@ -105,11 +105,14 @@ async def process_pdf(file: UploadFile = File(...)):
 
         return {
             "filename": file.filename,
-            "page_count": len(doc.pages),
+            "extractor": EXTRACTOR,
+            "page_count": page_count,
             "chunk_count": len(chunks),
             "chunks": chunks
         }
 
+    except HTTPException:
+        raise
     except Exception as e:
         if isinstance(e, RuntimeError) and (
             str(e).startswith("OPENAI_API_KEY") or
@@ -143,10 +146,12 @@ async def extract_pdf(file: UploadFile = File(...)):
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as temp_file:
             temp_file.write(content)
             temp_path = temp_file.name
-        doc, chunks = await convert_pdf(temp_path)
+        page_count, chunks = await convert_pdf(temp_path)
         if not chunks:
-            raise ValueError("No readable text was found in this PDF")
-        return {"filename": file.filename, "page_count": len(doc.pages), "chunks": chunks}
+            raise HTTPException(status_code=422, detail=NO_TEXT_MESSAGE)
+        return {"filename": file.filename, "extractor": EXTRACTOR, "page_count": page_count, "chunks": chunks}
+    except HTTPException:
+        raise
     except Exception as error:
         raise HTTPException(status_code=500, detail="PDF extraction failed") from error
     finally:

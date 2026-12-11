@@ -220,3 +220,22 @@ html[data-theme="dark"] .theme-toggle { border-color: #494949; background: #2929
 html[data-theme="dark"] .theme-toggle:hover { border-color: #b7791f; background: #30271b; color: #ffe5b8; }
 @media (max-width: 620px) { .site-header-actions, .resource-search-header-actions { gap: 9px; } .resource-search-header-actions .resource-back-link { font-size: 10px; } }
 @media (max-width: 520px) { .brand { gap: 7px; font-size: 14px; } .brand-logo-crop { width: 30px; border-radius: 7px; } .upload-shell .header-note { display: none; } }
+
+/* PDF extraction method labels (chat sources, search results, uploads) */
+.extraction-badge { display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px; font-size: 9px; font-weight: 650; letter-spacing: .02em; line-height: 1.5; white-space: nowrap; vertical-align: middle; cursor: help; }
+.extraction-docling { background: #e7f0fb; color: #1f4f86; }
+.extraction-pypdf { background: #f1f1ec; color: #56584d; }
+.extraction-note { margin-top: 10px; color: #6b7466; font-size: 10px; }
+.extraction-note > summary { width: fit-content; cursor: pointer; font-weight: 600; }
+.extraction-note ul { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; }
+.extraction-note li { display: grid; gap: 3px; line-height: 1.5; }
+.extraction-note small { color: #959d90; overflow-wrap: anywhere; }
+.dark-mode .extraction-docling { background: #1d3049; color: #b9d4f5; }
+.dark-mode .extraction-pypdf { background: #2f3029; color: #d4d6c8; }
+.dark-mode .extraction-note { color: #a7b0a2; }
+.dark-mode .extraction-note small { color: #7f887b; }
+.upload-extraction { margin: 10px 0 0; color: #66705f; font-size: 12px; line-height: 1.55; }
+.upload-extraction small { display: block; margin-top: 4px; color: #80520c; font-size: 11px; }
+.source-panel-extraction { margin-top: 6px !important; font-size: 11px; line-height: 1.5; }
+.dark-mode .upload-extraction { color: #b2bbad; }
+.dark-mode .upload-extraction small { color: #e9bd72; }
