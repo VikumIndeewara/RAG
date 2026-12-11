@@ -10,9 +10,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HF_HUB_DISABLE_TELEMETRY=1 \
     OMP_NUM_THREADS=2
 
-# Shared libraries used by OpenCV/OCR inside Docling.
+# Shared library used by OpenCV/OCR inside Docling. Docling installs
+# opencv-python-headless, so libgl1 (and its ~200 MB of Mesa) isn't needed.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+    && apt-get install -y --no-install-recommends libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --home-dir /home/app --uid 10001 app
