@@ -2,15 +2,15 @@ import { headers } from "next/headers";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "@/app/db/db";
-import { conversationMessages, conversations } from "@/app/db/conversation-schema";
-import { chatAttachments } from "@/app/db/chat-attachment-schema";
-import { auth } from "@/lib/auth";
+import { conversationMessages, conversations } from "@/app/db/schemas/conversation-schema";
+import { chatAttachments } from "@/app/db/schemas/chat-attachment-schema";
+import { auth } from "@/lib/auth/auth";
 import { DEFAULT_RELEVANCE_THRESHOLD, searchRelevantChunks } from "@/lib/retrieval/search";
 import { answerFromRetrievedChunks } from "@/lib/ai/answer";
 import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
 import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
 import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
-import { checkRateLimit, rateLimitResponse } from "@/lib/rate-limit";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 
 export const maxDuration = 300;
 

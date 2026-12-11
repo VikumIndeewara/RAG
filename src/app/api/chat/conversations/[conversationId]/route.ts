@@ -1,8 +1,8 @@
 import { asc, and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { db } from "@/app/db/db";
-import { conversationMessages, conversations } from "@/app/db/conversation-schema";
-import { auth } from "@/lib/auth";
+import { conversationMessages, conversations } from "@/app/db/schemas/conversation-schema";
+import { auth } from "@/lib/auth/auth";
 import { searchRelevantChunks } from "@/lib/retrieval/search";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ conversationId: string }> }) {

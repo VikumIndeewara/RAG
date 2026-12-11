@@ -1,0 +1,9 @@
+# Files not uploaded to Cloud Build by `gcloud run deploy --source`.
+.gcloudignore
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+embeddings101.py

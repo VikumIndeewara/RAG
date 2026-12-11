@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { ADMIN_COOKIE_NAME, adminCookieOptions, createAdminSessionToken, isAdminConfigured, verifyAdminCredentials } from "@/lib/admin-auth";
+import { ADMIN_COOKIE_NAME, adminCookieOptions, createAdminSessionToken, isAdminConfigured, verifyAdminCredentials } from "@/lib/auth/admin-auth";
 
 export async function POST(request: Request) {
   if (!isAdminConfigured()) {

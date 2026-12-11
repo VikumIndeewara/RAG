@@ -1,28 +1,47 @@
 "use client";
 
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 
 type Theme = "light" | "dark";
 type ThemeContextValue = { theme: Theme; toggleTheme: () => void };
 
 const ThemeContext = createContext<ThemeContextValue>({ theme: "light", toggleTheme: () => undefined });
 
+const THEME_STORAGE_KEY = "ragapp:theme";
+const THEME_CHANGE_EVENT = "ragapp:theme-change";
+
+function readSavedTheme(): Theme {
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function subscribeToTheme(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  window.addEventListener(THEME_CHANGE_EVENT, onChange);
+  return () => {
+    window.removeEventListener("storage", onChange);
+    window.removeEventListener(THEME_CHANGE_EVENT, onChange);
+  };
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("light");
+  const theme = useSyncExternalStore<Theme>(subscribeToTheme, readSavedTheme, () => "light");
 
   useLayoutEffect(() => {
-    const savedTheme: Theme = window.localStorage.getItem("ragapp:theme") === "dark" ? "dark" : "light";
-    setTheme(savedTheme);
-    document.documentElement.dataset.theme = savedTheme;
-    document.body.classList.toggle("dark-mode", savedTheme === "dark");
-  }, []);
+    document.documentElement.dataset.theme = theme;
+    document.body.classList.toggle("dark-mode", theme === "dark");
+  }, [theme]);
 
   function toggleTheme() {
-    const nextTheme = theme === "dark" ? "light" : "dark";
-    window.localStorage.setItem("ragapp:theme", nextTheme);
-    document.documentElement.dataset.theme = nextTheme;
-    document.body.classList.toggle("dark-mode", nextTheme === "dark");
-    setTheme(nextTheme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme === "dark" ? "light" : "dark");
+    } catch {
+      return;
+    }
+    window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
   }
 
   return <ThemeContext.Provider value={{ theme, toggleTheme }}>{children}</ThemeContext.Provider>;

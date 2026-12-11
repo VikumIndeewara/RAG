@@ -1,8 +1,8 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { headers } from "next/headers";
 import { db } from "@/app/db/db";
-import { conversationMessages, conversations } from "@/app/db/conversation-schema";
-import { auth } from "@/lib/auth";
+import { conversationMessages, conversations } from "@/app/db/schemas/conversation-schema";
+import { auth } from "@/lib/auth/auth";
 
 export async function GET() {
   const session = await auth.api.getSession({ headers: await headers() });

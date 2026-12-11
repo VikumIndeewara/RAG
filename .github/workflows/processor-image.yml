@@ -1,0 +1,75 @@
+name: PDF processor image
+
+on:
+  pull_request:
+    paths:
+      - "src/services/pdf-processor/**"
+      - ".github/workflows/processor-image.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/services/pdf-processor/**"
+      - ".github/workflows/processor-image.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: processor-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and smoke-test image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image (runs the Docling warm-up)
+        run: docker build -t pdf-processor:ci src/services/pdf-processor
+
+      - name: Start container
+        run: |
+          docker run -d --name processor -p 8080:8080 \
+            -e PDF_PROCESSOR_TOKEN=ci-placeholder-token-not-used-anywhere-0000000 \
+            pdf-processor:ci
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:8080/ && exit 0
+            sleep 2
+          done
+          docker logs processor
+          exit 1
+
+      - name: Extract a PDF offline with the baked-in models
+        run: |
+          docker exec processor python -c "import warmup; open('/tmp/w.pdf','wb').write(warmup.minimal_pdf())"
+          docker cp processor:/tmp/w.pdf ./w.pdf
+          status=$(curl -s -o out.json -w '%{http_code}' \
+            -H 'x-processor-token: ci-placeholder-token-not-used-anywhere-0000000' \
+            -F 'file=@w.pdf;type=application/pdf' http://localhost:8080/extract-pdf)
+          cat out.json; echo
+          test "$status" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8080/embed-batch)" = 401
+
+      # Only main publishes; pull requests stop after the smoke test.
+      - name: Log in to Docker Hub
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image
+        if: github.ref == 'refs/heads/main'
+        env:
+          IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/pdf-processor
+        run: |
+          docker tag pdf-processor:ci "$IMAGE:latest"
+          docker tag pdf-processor:ci "$IMAGE:sha-$GITHUB_SHA"
+          docker push --all-tags "$IMAGE"
+
+      - name: Container logs
+        if: always()
+        run: docker logs processor || true

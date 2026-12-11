@@ -1,8 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { db } from "@/app/db/db";
-import { bulkImportBatches, bulkImportFiles } from "@/app/db/bulk-import-schema";
-import { ADMIN_COOKIE_NAME, verifyAdminSessionToken } from "@/lib/admin-auth";
+import { bulkImportBatches, bulkImportFiles } from "@/app/db/schemas/bulk-import-schema";
+import { ADMIN_COOKIE_NAME, verifyAdminSessionToken } from "@/lib/auth/admin-auth";
 import { start } from "workflow/api";
 import { processBulkDriveImport } from "@/workflows/bulk-drive-import";
 

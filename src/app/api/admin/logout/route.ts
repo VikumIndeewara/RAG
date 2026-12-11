@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { ADMIN_COOKIE_NAME, adminCookieOptions } from "@/lib/admin-auth";
+import { ADMIN_COOKIE_NAME, adminCookieOptions } from "@/lib/auth/admin-auth";
 
 export async function POST() {
   const cookieStore = await cookies();

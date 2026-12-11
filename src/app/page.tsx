@@ -4,7 +4,7 @@ import "./chat.css";
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { authClient } from "@/lib/auth-client";
+import { authClient } from "@/lib/auth/auth-client";
 import { MarkdownContent } from "@/components/markdown-content";
 import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
 import { ThemeToggle, useTheme } from "@/components/theme-provider";

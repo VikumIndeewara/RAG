@@ -1,13 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { auth } from "@/lib/auth/auth";
 import { db } from "@/app/db/db";
-import { chunks } from "@/app/db/chunk-schema";
-import { documents } from "@/app/db/document-schema";
+import { chunks } from "@/app/db/schemas/chunk-schema";
+import { documents } from "@/app/db/schemas/document-schema";
+import { processorFetch } from "@/lib/processor/client";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
-
-const PDF_PROCESSOR_URL = process.env.PDF_PROCESSOR_URL ?? "http://localhost:8000";
 
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -41,10 +40,9 @@ export async function POST(request: Request) {
 
   let response: Response;
   try {
-    response = await fetch(`${PDF_PROCESSOR_URL}/process-pdf`, {
+    response = await processorFetch("/process-pdf", {
       method: "POST",
       body: processorForm,
-      cache: "no-store",
       signal: AbortSignal.timeout(180_000),
     });
   } catch {

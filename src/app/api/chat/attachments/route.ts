@@ -2,15 +2,15 @@ import { randomUUID } from "node:crypto";
 import { and, count, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { db } from "@/app/db/db";
-import { chatAttachmentChunks, chatAttachments } from "@/app/db/chat-attachment-schema";
-import { conversations } from "@/app/db/conversation-schema";
-import { auth } from "@/lib/auth";
+import { chatAttachmentChunks, chatAttachments } from "@/app/db/schemas/chat-attachment-schema";
+import { conversations } from "@/app/db/schemas/conversation-schema";
+import { auth } from "@/lib/auth/auth";
 import { getProcessorChunks } from "@/app/api/upload/upload-validation";
+import { processorFetch } from "@/lib/processor/client";
 
 export const maxDuration = 240;
 
 const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024;
-const PDF_PROCESSOR_URL = process.env.PDF_PROCESSOR_URL ?? "http://localhost:8000";
 const IMAGE_TYPES: Record<string, string[]> = {
   "image/jpeg": [".jpg", ".jpeg"],
   "image/png": [".png"],
@@ -74,10 +74,9 @@ export async function POST(request: Request) {
   processorForm.append("file", file, file.name);
   let processorResponse: Response;
   try {
-    processorResponse = await fetch(`${PDF_PROCESSOR_URL}/process-pdf`, {
+    processorResponse = await processorFetch("/process-pdf", {
       method: "POST",
       body: processorForm,
-      cache: "no-store",
       signal: AbortSignal.timeout(180_000),
     });
   } catch {

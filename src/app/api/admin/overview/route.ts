@@ -1,12 +1,12 @@
 import { cookies } from "next/headers";
 import { count } from "drizzle-orm";
 import { db } from "@/app/db/db";
-import { user } from "@/app/db/auth-schema";
-import { documents } from "@/app/db/document-schema";
-import { chunks } from "@/app/db/chunk-schema";
-import { conversations, conversationMessages } from "@/app/db/conversation-schema";
-import { chatAttachments, chatAttachmentChunks } from "@/app/db/chat-attachment-schema";
-import { ADMIN_COOKIE_NAME, verifyAdminSessionToken } from "@/lib/admin-auth";
+import { user } from "@/app/db/schemas/auth-schema";
+import { documents } from "@/app/db/schemas/document-schema";
+import { chunks } from "@/app/db/schemas/chunk-schema";
+import { conversations, conversationMessages } from "@/app/db/schemas/conversation-schema";
+import { chatAttachments, chatAttachmentChunks } from "@/app/db/schemas/chat-attachment-schema";
+import { ADMIN_COOKIE_NAME, verifyAdminSessionToken } from "@/lib/auth/admin-auth";
 
 export async function GET() {
   const cookieStore = await cookies();

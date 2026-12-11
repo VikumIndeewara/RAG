@@ -1,12 +1,12 @@
-const PROCESSOR_URL = process.env.PDF_PROCESSOR_URL ?? "http://localhost:8000";
+import { processorFetch } from "@/lib/processor/client";
+
 export const EMBEDDING_DIMENSIONS = 1024;
 
 export async function embedText(text: string): Promise<number[]> {
-  const response = await fetch(`${PROCESSOR_URL}/embed`, {
+  const response = await processorFetch("/embed", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ text }),
-    cache: "no-store",
     signal: AbortSignal.timeout(60_000),
   });
 

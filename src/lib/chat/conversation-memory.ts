@@ -1,6 +1,6 @@
 import { asc, count, desc, eq } from "drizzle-orm";
 import { db } from "@/app/db/db";
-import { conversationMessages, conversations } from "@/app/db/conversation-schema";
+import { conversationMessages, conversations } from "@/app/db/schemas/conversation-schema";
 import { summarizeConversationPrefix } from "./conversation-summary";
 
 export type ConversationMemoryMessage = {
