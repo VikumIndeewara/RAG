@@ -118,6 +118,17 @@ gcloud secrets add-iam-policy-binding gemini-api-key --member "serviceAccount:$S
 
 ### 4. Build and deploy
 
+In a new project, the account Cloud Build uses for `--source` deploys (the
+default Compute Engine service account) may lack permission to build. Grant
+it once:
+
+```powershell
+$NUM = gcloud projects describe <PROJECT_ID> --format "value(projectNumber)"
+gcloud projects add-iam-policy-binding <PROJECT_ID> --member "serviceAccount:$NUM-compute@developer.gserviceaccount.com" --role roles/run.builder
+```
+
+Then build and deploy:
+
 ```powershell
 gcloud run deploy pdf-processor `
   --source src/services/pdf-processor `
@@ -159,6 +170,8 @@ In Vercel, set `PDF_PROCESSOR_URL` to that `https://...run.app` URL and
 ```powershell
 python -c "import secrets; open('token.txt', 'w').write(secrets.token_hex(32))"
 gcloud secrets versions add pdf-processor-token --data-file=token.txt
+Get-Content token.txt   # copy this into Vercel as PDF_PROCESSOR_TOKEN
+Remove-Item token.txt
 gcloud run services update pdf-processor --update-secrets PDF_PROCESSOR_TOKEN=pdf-processor-token:latest
 ```
 

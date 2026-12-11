@@ -12,5 +12,7 @@ export function processorFetch(path: `/${string}`, init: RequestInit = {}) {
     cache: "no-store",
     ...init,
     headers,
+    // Never follow redirects: fetch would forward the token header to the new host.
+    redirect: "error",
   });
 }

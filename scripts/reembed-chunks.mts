@@ -39,6 +39,7 @@ async function embedBatch(texts: string[]): Promise<number[][]> {
     headers: { "content-type": "application/json", "x-processor-token": processorToken! },
     body: JSON.stringify({ texts }),
     signal: AbortSignal.timeout(180_000),
+    redirect: "error", // never forward the token to a redirect target
   });
   const payload = (await response.json().catch(() => null)) as { detail?: string; embeddings?: number[][] } | null;
   if (!response.ok) throw new Error(`Processor returned ${response.status}: ${payload?.detail ?? "unknown error"}`);
