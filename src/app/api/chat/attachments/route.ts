@@ -7,6 +7,7 @@ import { conversations } from "@/app/db/schemas/conversation-schema";
 import { auth } from "@/lib/auth/auth";
 import { getProcessorChunks } from "@/app/api/upload/upload-validation";
 import { runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 
 export const maxDuration = 240;
 
@@ -69,6 +70,10 @@ export async function POST(request: Request) {
   if (!fileBytes.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
     return Response.json({ error: "This file is not a valid PDF." }, { status: 400 });
   }
+
+  // Images aren't processed, so only PDF attachments count towards the upload limit.
+  const rateLimit = await checkRateLimit("upload", session.user.id, request.headers);
+  if (!rateLimit.allowed) return rateLimitResponse(rateLimit.retryAfterSeconds, "You've reached the PDF upload limit.");
 
   let processorRun: PdfProcessorRun;
   try {

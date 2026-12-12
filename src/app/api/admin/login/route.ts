@@ -1,10 +1,15 @@
 import { cookies } from "next/headers";
 import { ADMIN_COOKIE_NAME, adminCookieOptions, createAdminSessionToken, isAdminConfigured, verifyAdminCredentials } from "@/lib/auth/admin-auth";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 
 export async function POST(request: Request) {
   if (!isAdminConfigured()) {
     return Response.json({ error: "Admin access is not configured on this server." }, { status: 503 });
   }
+
+  // Counted per IP address before the password is checked, so guesses are capped.
+  const rateLimit = await checkRateLimit("admin_login", null, request.headers);
+  if (!rateLimit.allowed) return rateLimitResponse(rateLimit.retryAfterSeconds, "Too many sign-in attempts.");
 
   let payload: unknown;
   try {

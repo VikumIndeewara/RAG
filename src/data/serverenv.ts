@@ -36,6 +36,10 @@ export const serverEnv = createEnv({
     RATE_LIMIT_CHAT_LOGIN: z.coerce.number().int().nonnegative().default(20),
     RATE_LIMIT_CHAT_NOT_LOGGED_IN: z.coerce.number().int().nonnegative().default(5),
     RATE_LIMIT_WINDOW_HOURS: z.coerce.number().int().positive().default(1),
+    // PDFs a signed-in user can process per window (uploads plus chat PDF attachments).
+    RATE_LIMIT_UPLOAD_LOGIN: z.coerce.number().int().nonnegative().default(10),
+    // Admin sign-in attempts per IP address per 15 minutes.
+    RATE_LIMIT_ADMIN_LOGIN: z.coerce.number().int().positive().default(5),
   },
   experimental__runtimeEnv: process.env,
   emptyStringAsUndefined: true,

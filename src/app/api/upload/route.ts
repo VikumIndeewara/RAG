@@ -6,6 +6,7 @@ import { db } from "@/app/db/db";
 import { chunks } from "@/app/db/schemas/chunk-schema";
 import { documents } from "@/app/db/schemas/document-schema";
 import { runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
 
 export async function POST(request: Request) {
@@ -34,6 +35,10 @@ export async function POST(request: Request) {
   if (existingDocument) {
     return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
   }
+
+  // Counted only for valid, new PDFs that are about to be processed.
+  const rateLimit = await checkRateLimit("upload", session.user.id, request.headers);
+  if (!rateLimit.allowed) return rateLimitResponse(rateLimit.retryAfterSeconds, "You've reached the PDF upload limit.");
 
   let processorRun: PdfProcessorRun;
   try {
