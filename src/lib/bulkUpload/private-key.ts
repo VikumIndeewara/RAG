@@ -1,3 +1,5 @@
+import { createPrivateKey } from "node:crypto";
+
 /**
  * Turns the Google service account private key from an environment variable into a valid PEM.
  *
@@ -5,7 +7,7 @@
  * breaks become literal "\n" (sometimes double-escaped "\\n"), or become spaces. Node's crypto
  * then fails with the cryptic "error:1E08010C:DECODER routines::unsupported". This accepts all
  * of those forms, and the whole service-account JSON file too, and rebuilds a clean PEM.
- * Kept free of imports so it can be unit-tested.
+ * Only Node's crypto is imported, so it can be unit-tested directly.
  */
 export function normalizePrivateKey(raw: string): string {
   let key = raw.trim();
@@ -35,5 +37,12 @@ export function normalizePrivateKey(raw: string): string {
   if (!body || !/^[A-Za-z0-9+/]+=*$/.test(body)) {
     throw new Error("GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY looks damaged (unexpected characters inside the key). Paste it again from the JSON file.");
   }
-  return `-----BEGIN ${label}-----\n${body.match(/.{1,64}/g)!.join("\n")}\n-----END ${label}-----\n`;
+  const pem = `-----BEGIN ${label}-----\n${body.match(/.{1,64}/g)!.join("\n")}\n-----END ${label}-----\n`;
+  // The markers and characters can look right while the content isn't a key; load it to be sure.
+  try {
+    createPrivateKey(pem);
+  } catch {
+    throw new Error("GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY looks damaged (it couldn't be read as a private key). Paste it again from the JSON file.");
+  }
+  return pem;
 }

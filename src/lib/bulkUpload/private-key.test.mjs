@@ -42,6 +42,15 @@ describe("normalizePrivateKey", () => {
     assert.throws(() => normalizePrivateKey("my-secret"), /is not a private key/);
   });
 
+  it("explains a key whose content isn't a real key", () => {
+    assert.throws(() => normalizePrivateKey("-----BEGIN PRIVATE KEY-----\nAQID\n-----END PRIVATE KEY-----"), /couldn't be read as a private key/);
+  });
+
+  it("explains a truncated key", () => {
+    const truncated = pem.split("\n").slice(0, 8).join("\n") + "\n-----END PRIVATE KEY-----";
+    assert.throws(() => normalizePrivateKey(truncated), /GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY looks damaged/);
+  });
+
   it("explains a damaged key", () => {
     assert.throws(() => normalizePrivateKey("-----BEGIN PRIVATE KEY-----\nabc$%^\n-----END PRIVATE KEY-----"), /looks damaged/);
   });
