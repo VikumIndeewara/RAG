@@ -255,7 +255,7 @@ export default function Home() {
       // visible on mobile (or with a collapsed sidebar), so try other always-present controls.
       const usable = (element: HTMLElement | null): element is HTMLElement => Boolean(element) && element!.isConnected &&
         !element!.closest("[inert]") &&
-        (element!.checkVisibility ? element!.checkVisibility({ checkVisibilityCSS: true }) : element!.offsetParent !== null);
+        (typeof element!.checkVisibility === "function" ? element!.checkVisibility({ checkVisibilityCSS: true }) : element!.offsetParent !== null);
       const fallback = [previous, menuButtonRef.current, document.querySelector<HTMLElement>(".new-chat-button"), inputRef.current].find(usable);
       fallback?.focus();
     }
