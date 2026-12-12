@@ -73,19 +73,23 @@ async function readDriveFolderPage(folderId: string, pageToken?: string) {
   return listDriveFolderPage(folderId, pageToken);
 }
 
-/** Saves found PDFs and returns how many were new; updates the dashboard count as it goes. */
+/**
+ * Saves found PDFs and returns the total PDFs stored for the batch. A retry after a partial
+ * failure skips rows already stored and still returns the same total, so the walk's 500-PDF
+ * count always matches the database. Also updates the dashboard's "PDFs found" count.
+ */
 async function saveDrivePdfs(batchId: string, files: FoundPdf[]) {
   "use step";
   const pdfs = files.filter((file) => file.mimeType === "application/pdf");
-  if (!pdfs.length) return 0;
-  const inserted = await db.insert(bulkImportFiles).values(pdfs.map((file) => ({
-    id: randomUUID(), batchId, driveFileId: file.id, filename: file.name, mimeType: file.mimeType,
-    folderPath: file.folderPath || null,
-  }))).onConflictDoNothing({ target: [bulkImportFiles.batchId, bulkImportFiles.driveFileId] })
-    .returning({ id: bulkImportFiles.id });
+  if (pdfs.length) {
+    await db.insert(bulkImportFiles).values(pdfs.map((file) => ({
+      id: randomUUID(), batchId, driveFileId: file.id, filename: file.name, mimeType: file.mimeType,
+      folderPath: file.folderPath || null,
+    }))).onConflictDoNothing({ target: [bulkImportFiles.batchId, bulkImportFiles.driveFileId] });
+  }
   const [{ total }] = await db.select({ total: count() }).from(bulkImportFiles).where(eq(bulkImportFiles.batchId, batchId));
   await db.update(bulkImportBatches).set({ totalFiles: total, updatedAt: new Date() }).where(eq(bulkImportBatches.id, batchId));
-  return inserted.length;
+  return total;
 }
 
 async function setScanNote(batchId: string, note: string | null) {

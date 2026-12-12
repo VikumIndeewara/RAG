@@ -35,13 +35,18 @@ export async function walkDriveFolder({
 }: {
   rootFolderId: string;
   listFolderPage: (folderId: string, pageToken?: string) => Promise<FolderPage>;
-  /** Saves PDFs and returns how many were new (a file seen twice isn't counted again). */
+  /**
+   * Saves PDFs and returns the total number of PDFs now stored for the import. Returning the
+   * stored total (not this call's inserts) keeps the count right when a save step is retried.
+   */
   savePdfs: (pdfs: FoundPdf[]) => Promise<number>;
   limits: WalkLimits;
 }): Promise<WalkResult> {
   const queue: { id: string; path: string; depth: number }[] = [{ id: rootFolderId, path: "", depth: 0 }];
   // A folder reached twice (Drive allows multiple parents) is visited once, so loops end.
   const visited = new Set<string>([rootFolderId]);
+  // A PDF listed in two folders is offered for saving once.
+  const seenPdfs = new Set<string>();
   const result: WalkResult = { pdfsSaved: 0, foldersScanned: 0, foldersTooDeep: 0, stoppedAtFileLimit: false };
 
   while (queue.length) {
@@ -52,10 +57,15 @@ export async function walkDriveFolder({
     do {
       const page = await listFolderPage(folder.id, pageToken);
 
-      const room = limits.maxFiles - result.pdfsSaved;
-      const batch = page.pdfs.slice(0, room).map((pdf) => ({ ...pdf, folderPath: folder.path }));
-      if (batch.length) result.pdfsSaved += await savePdfs(batch);
-      if (page.pdfs.length > room) {
+      // Only PDFs not seen earlier in this walk count against the limit.
+      const unseen = page.pdfs.filter((pdf) => !seenPdfs.has(pdf.id));
+      const room = Math.max(0, limits.maxFiles - result.pdfsSaved);
+      const batch = unseen.slice(0, room).map((pdf) => ({ ...pdf, folderPath: folder.path }));
+      if (batch.length) {
+        for (const pdf of batch) seenPdfs.add(pdf.id);
+        result.pdfsSaved = await savePdfs(batch);
+      }
+      if (unseen.length > batch.length) {
         result.stoppedAtFileLimit = true;
         return result;
       }

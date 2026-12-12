@@ -16,18 +16,27 @@ function fakeDrive(tree) {
   return { listFolderPage, calls };
 }
 
-function collector() {
+/** A fake store like the database: duplicates are ignored, and it returns the stored total. */
+function collector({ failAfterInsertOnCall } = {}) {
   const saved = [];
   const seen = new Set();
-  const savePdfs = async (pdfs) => {
-    let added = 0;
+  let calls = 0;
+  const store = async (pdfs) => {
     for (const file of pdfs) {
       if (seen.has(file.id)) continue;
       seen.add(file.id);
       saved.push(file);
-      added += 1;
     }
-    return added;
+    return saved.length;
+  };
+  // Like a durable step: if an attempt fails after the insert committed, it's run again.
+  const savePdfs = async (pdfs) => {
+    calls += 1;
+    if (calls === failAfterInsertOnCall) {
+      await store(pdfs);
+      return store(pdfs); // retry: rows already stored are skipped, total is unchanged
+    }
+    return store(pdfs);
   };
   return { saved, savePdfs };
 }
@@ -112,6 +121,30 @@ describe("walkDriveFolder", () => {
     const result = await walkDriveFolder({ rootFolderId: "root", listFolderPage, savePdfs, limits });
     assert.equal(saved.length, 1);
     assert.equal(result.pdfsSaved, 1);
+  });
+
+  it("doesn't let a duplicate PDF use up the last free slot", async () => {
+    // 2 saved, limit 3; the next page holds a duplicate and one new PDF, which still fits.
+    const { listFolderPage } = fakeDrive({
+      root: [{ pdfs: [pdf("a"), pdf("b")], folders: [{ id: "sub", name: "Sub" }] }],
+      sub: [{ pdfs: [pdf("a"), pdf("c")], folders: [] }],
+    });
+    const { saved, savePdfs } = collector();
+    const result = await walkDriveFolder({ rootFolderId: "root", listFolderPage, savePdfs, limits: { maxDepth: 5, maxFiles: 3 } });
+    assert.deepEqual(saved.map((file) => file.id), ["a", "b", "c"]);
+    assert.equal(result.stoppedAtFileLimit, false);
+  });
+
+  it("keeps the file limit when a save is retried after its insert committed", async () => {
+    const { listFolderPage } = fakeDrive({
+      root: [{ pdfs: [pdf("a"), pdf("b"), pdf("c")], folders: [{ id: "sub", name: "Sub" }] }],
+      sub: [{ pdfs: [pdf("d"), pdf("e"), pdf("f")], folders: [] }],
+    });
+    const { saved, savePdfs } = collector({ failAfterInsertOnCall: 1 });
+    const result = await walkDriveFolder({ rootFolderId: "root", listFolderPage, savePdfs, limits: { maxDepth: 5, maxFiles: 4 } });
+    assert.equal(saved.length, 4);
+    assert.equal(result.pdfsSaved, 4);
+    assert.equal(result.stoppedAtFileLimit, true);
   });
 
   it("reports no note when no limit was hit", async () => {
