@@ -11,7 +11,7 @@ import { resolveModel } from "@/lib/ai/models";
 import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
 import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
 import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
-import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
+import { checkRateLimit, rateLimitResponse, releaseRateLimit } from "@/lib/rateLimit/rate-limit";
 import { summarizeExtraction } from "@/lib/processor/extraction-methods";
 import { reportError } from "@/lib/observability/report-error";
 
@@ -140,6 +140,8 @@ export async function POST(request: Request) {
       ...attachmentPassages.map((passage) => ({ name: passage.filename, method: passage.extractionMethod })),
     ]);
     if (!results.length && !attachmentPassages.length && !imageAttachments.length) {
+      // No AI answer is generated, so give the shared budget unit back.
+      await releaseRateLimit(aiBudget.eventId).catch((error: unknown) => reportError(error, { area: "chat", step: "release-ai-budget" }));
       const answer = "No relevant material found in your resources.";
       await saveAnswer(answer);
       return Response.json({

@@ -16,9 +16,13 @@ describe("scrubEvent", () => {
         env: { REMOTE_ADDR: "203.0.113.9" },
       },
       exception: { values: [{ stacktrace: { frames: [{ function: "answer", vars: { question: "private" } }] } }] },
+      breadcrumbs: [
+        { category: "ui.click", message: "button[aria-label=\"Remove my-medical-notes.pdf\"]" },
+        { category: "console", message: "Loaded my-medical-notes.pdf" },
+      ],
     });
     const serialized = JSON.stringify(event);
-    for (const leaked of ["203.0.113.9", "secret", "private", "a@example.com", "user-1"]) {
+    for (const leaked of ["203.0.113.9", "secret", "private", "a@example.com", "user-1", "my-medical-notes.pdf"]) {
       assert.ok(!serialized.includes(leaked), `event still contains ${leaked}: ${serialized}`);
     }
     assert.equal(event.message, "Chat answer generation failed");

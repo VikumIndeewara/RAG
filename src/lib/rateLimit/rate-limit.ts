@@ -67,16 +67,24 @@ export async function checkRateLimit(action: RateLimitedAction, userId: string |
   const rule = RULES[action];
   const requesterKey = rule.global ? "global" : getRequesterKey(userId, requestHeaders);
   const limit = userId ? rule.loggedIn : rule.anonymous;
+  const eventId = randomUUID();
   const result = await db.execute(sql<{ allowed: boolean; retry_after_seconds: number }>`
     SELECT * FROM consume_rate_limit(
-      ${action}, ${requesterKey}, ${limit}, ${rule.windowMs}, ${randomUUID()}
+      ${action}, ${requesterKey}, ${limit}, ${rule.windowMs}, ${eventId}
     )
   `);
   const outcome = result.rows[0];
   return {
     allowed: outcome.allowed,
     retryAfterSeconds: Number(outcome.retry_after_seconds),
+    /** Pass to releaseRateLimit to give the unit back. */
+    eventId,
   };
+}
+
+/** Gives back one unit counted by checkRateLimit, e.g. when the work turned out not to be needed. */
+export async function releaseRateLimit(eventId: string) {
+  await db.execute(sql`DELETE FROM rate_limit_events WHERE id = ${eventId}`);
 }
 
 export function rateLimitResponse(retryAfterSeconds: number, message = "Your Request Limitation Has Been Exceeded.") {
