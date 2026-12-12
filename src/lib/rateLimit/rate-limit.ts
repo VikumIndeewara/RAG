@@ -3,20 +3,36 @@ import { sql } from "drizzle-orm";
 import { db } from "@/app/db/db";
 import { serverEnv } from "@/data/serverenv";
 
-type RateLimitedAction = "search" | "chat";
+type RateLimitedAction = "search" | "chat" | "upload" | "admin_login";
 
-const MAX_REQUESTS: Record<RateLimitedAction, { loggedIn: number; anonymous: number }> = {
+const WINDOW_MS = serverEnv.RATE_LIMIT_WINDOW_HOURS * 60 * 60 * 1000;
+const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+
+const RULES: Record<RateLimitedAction, { loggedIn: number; anonymous: number; windowMs: number }> = {
   search: {
     loggedIn: serverEnv.RATE_LIMIT_SEARCH_LOGIN,
     anonymous: serverEnv.RATE_LIMIT_SEARCH_NOT_LOGGED_IN,
+    windowMs: WINDOW_MS,
   },
   chat: {
     loggedIn: serverEnv.RATE_LIMIT_CHAT_LOGIN,
     anonymous: serverEnv.RATE_LIMIT_CHAT_NOT_LOGGED_IN,
+    windowMs: WINDOW_MS,
+  },
+  // PDFs sent to the processor (workspace uploads and chat attachments). Each one
+  // costs extraction time and embedding quota, so it's limited separately.
+  upload: {
+    loggedIn: serverEnv.RATE_LIMIT_UPLOAD_LOGIN,
+    anonymous: 0,
+    windowMs: WINDOW_MS,
+  },
+  // Admin sign-in attempts per IP address, successful or not, to stop password guessing.
+  admin_login: {
+    loggedIn: serverEnv.RATE_LIMIT_ADMIN_LOGIN,
+    anonymous: serverEnv.RATE_LIMIT_ADMIN_LOGIN,
+    windowMs: ADMIN_LOGIN_WINDOW_MS,
   },
 };
-
-const WINDOW_MS = serverEnv.RATE_LIMIT_WINDOW_HOURS * 60 * 60 * 1000;
 
 function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");
@@ -32,10 +48,11 @@ function getRequesterKey(userId: string | null, requestHeaders: Headers) {
 
 export async function checkRateLimit(action: RateLimitedAction, userId: string | null, requestHeaders: Headers) {
   const requesterKey = getRequesterKey(userId, requestHeaders);
-  const limit = userId ? MAX_REQUESTS[action].loggedIn : MAX_REQUESTS[action].anonymous;
+  const rule = RULES[action];
+  const limit = userId ? rule.loggedIn : rule.anonymous;
   const result = await db.execute(sql<{ allowed: boolean; retry_after_seconds: number }>`
     SELECT * FROM consume_rate_limit(
-      ${action}, ${requesterKey}, ${limit}, ${WINDOW_MS}, ${randomUUID()}
+      ${action}, ${requesterKey}, ${limit}, ${rule.windowMs}, ${randomUUID()}
     )
   `);
   const outcome = result.rows[0];
@@ -45,13 +62,13 @@ export async function checkRateLimit(action: RateLimitedAction, userId: string |
   };
 }
 
-export function rateLimitResponse(retryAfterSeconds: number) {
+export function rateLimitResponse(retryAfterSeconds: number, message = "Your Request Limitation Has Been Exceeded.") {
   const hours = Math.floor(retryAfterSeconds / 3600);
   const minutes = Math.max(1, Math.ceil((retryAfterSeconds % 3600) / 60));
   const wait = hours ? `${hours} ${hours === 1 ? "hour" : "hours"}${minutes > 0 ? ` and ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : ""}` : `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 
   return Response.json(
-    { error: `Your Request Limitation Has Been Exceeded. Please try again in ${wait}.` },
+    { error: `${message} Please try again in ${wait}.` },
     { status: 429, headers: { "Retry-After": String(retryAfterSeconds) } },
   );
 }
