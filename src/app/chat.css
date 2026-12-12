@@ -626,7 +626,8 @@ html[data-theme="dark"] .chat-app .source-panel-note { color: #aaa; }
     box-shadow: 0 0 40px rgb(0 0 0 / 18%);
     transform: translateX(-105%); transition: transform 220ms ease, visibility 220ms; visibility: hidden;
   }
-  .drawer-open .chat-sidebar { transform: translateX(0); visibility: visible; }
+  /* Visible at once when opening (so focus can move in); hidden only after the slide-out when closing. */
+  .drawer-open .chat-sidebar { transform: translateX(0); visibility: visible; transition: transform 220ms ease, visibility 0s; }
   .chat-app.source-preview-open .chat-sidebar { display: flex; }
   .sidebar-brand-row, .sidebar-collapsed .sidebar-brand-row { width: auto; flex-direction: row; gap: 8px; padding: 0 0 18px; }
   .chat-brand, .sidebar-collapsed .chat-brand { justify-content: flex-start; }
@@ -699,3 +700,7 @@ html[data-theme="dark"] .chat-app .source-panel-note { color: #aaa; }
 .markdown-content li::marker { color: #8a6a3a; }
 /* Table cells keep whole words; the table scrolls sideways instead of squeezing. */
 .markdown-content th, .markdown-content td { min-width: 6.5em; overflow-wrap: normal; word-break: normal; }
+
+/* Settings and delete dialogs sit above the mobile drawer (40) and source sheet (45). */
+.settings-backdrop { z-index: 50; }
+.delete-confirm-backdrop { z-index: 60; }

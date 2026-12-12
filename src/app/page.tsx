@@ -106,8 +106,13 @@ export default function Home() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   // False when the user has scrolled up to read; then new messages don't yank the view.
   const [atBottom, setAtBottom] = useState(true);
+  // Matches the CSS breakpoint where the sidebar becomes a drawer and the source preview a full-screen sheet.
+  const [isMobileLayout, setIsMobileLayout] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerWasOpen = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const chatViewVersion = useRef(0);
   const historyRequestVersion = useRef(0);
@@ -200,6 +205,33 @@ export default function Home() {
     input.style.height = "auto";
     input.style.height = `${input.scrollHeight}px`;
   }, [prompt]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 768px)");
+    const update = () => {
+      setIsMobileLayout(query.matches);
+      if (!query.matches) setDrawerOpen(false);
+    };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  // When a conversation finishes loading, show its newest message (the list remounts, so
+  // the message-count effect above may not fire, e.g. two conversations of equal length).
+  useEffect(() => {
+    if (!loadingConversation) {
+      setAtBottom(true);
+      scrollToLatest("auto");
+    }
+  }, [loadingConversation, activeConversationId, scrollToLatest]);
+
+  // Drawer focus: move into the drawer when it opens, back to the menu button when it closes.
+  useEffect(() => {
+    if (drawerOpen) drawerCloseRef.current?.focus();
+    else if (drawerWasOpen.current) menuButtonRef.current?.focus();
+    drawerWasOpen.current = drawerOpen;
+  }, [drawerOpen]);
 
   // Escape closes the mobile drawer.
   useEffect(() => {
@@ -438,36 +470,43 @@ export default function Home() {
   return (
     <main className={`chat-app${theme === "dark" ? " dark-mode" : ""}${collapsed ? " sidebar-collapsed" : ""}${previewSource ? " source-preview-open" : ""}${drawerOpen ? " drawer-open" : ""}`}>
       {drawerOpen && <div className="drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />}
-      <aside className="chat-sidebar" id="chat-navigation" aria-label="Main navigation">
+      <aside
+        className="chat-sidebar"
+        id="chat-navigation"
+        aria-label="Main navigation"
+        role={drawerOpen ? "dialog" : undefined}
+        aria-modal={drawerOpen || undefined}
+        inert={(isMobileLayout && !drawerOpen) || (isMobileLayout && Boolean(previewSource)) || undefined}
+      >
         <div className="sidebar-top">
           <div className="sidebar-brand-row">
             <Link className="chat-brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span className="brand-word">SOR Study Assistant</span></Link>
             <button className="icon-button sidebar-toggle" type="button" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><Icon name="menu" /></button>
-            <button className="icon-button drawer-close" type="button" onClick={() => setDrawerOpen(false)} aria-label="Close menu" title="Close menu"><Icon name="close" /></button>
+            <button ref={drawerCloseRef} className="icon-button drawer-close" type="button" onClick={() => setDrawerOpen(false)} aria-label="Close menu" title="Close menu"><Icon name="close" /></button>
           </div>
           {/* <button className="new-chat-button" type="button" onClick={startNewChat} title="New chat"><Icon name="plus" /><span>New chat</span><kbd>⌘ K</kbd></button> */}
           <div className="sidebar-label">YOUR SPACE</div>
           {/* <button className="nav-item current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button> */}
           <button className="new-chat-button current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button>
           <div className="sidebar-label recent-label">RECENT</div>
-          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => setDeleteConfirmation({ type: "conversation", conversation })}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
+          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => { setDrawerOpen(false); setDeleteConfirmation({ type: "conversation", conversation }); }}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
         </div>
         <div className="sidebar-bottom">
           <Link className="nav-item" href="/upload" title="Search resources"><Icon name="book" /><span>My resources</span></Link>
-          <button className="nav-item" type="button" onClick={() => void openSettings()} title="Settings"><Icon name="settings" /><span>Settings</span></button>
+          <button className="nav-item" type="button" onClick={() => { setDrawerOpen(false); void openSettings(); }} title="Settings"><Icon name="settings" /><span>Settings</span></button>
           <div className="sidebar-footer"><span className="footer-avatar">{user?.name?.trim().charAt(0).toUpperCase() || "S"}</span><span className="footer-brand">SOR Study Assistant</span><span className="footer-plan">FREE</span></div>
         </div>
       </aside>
 
-      <div className={`chat-workspace${previewSource ? " source-preview-open" : ""}`}>
-      <section className="chat-main">
+      <div className={`chat-workspace${previewSource ? " source-preview-open" : ""}`} inert={drawerOpen || undefined}>
+      <section className="chat-main" inert={(isMobileLayout && Boolean(previewSource)) || undefined}>
         <header className="chat-header">
           <div className="header-left">
-            <button className="icon-button header-menu" type="button" onClick={openNavigation} aria-label="Open menu" aria-controls="chat-navigation" aria-expanded={drawerOpen}><Icon name="menu" /></button>
+            <button ref={menuButtonRef} className="icon-button header-menu" type="button" onClick={openNavigation} aria-label="Open menu" aria-controls="chat-navigation" aria-expanded={drawerOpen}><Icon name="menu" /></button>
             <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={14} /><strong>{activeTopic || "New chat"}</strong></div>
           </div>
           <div className="header-actions">
-            <Link className="resource-search" href="/resources/search"><Icon name="search" size={16} /><span>Search resources</span></Link>
+            <Link className="resource-search" href="/resources/search" aria-label="Search resources" title="Search resources"><Icon name="search" size={16} /><span>Search resources</span></Link>
             <ThemeToggle />
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
@@ -556,7 +595,7 @@ export default function Home() {
           </div>
         </div>
       </section>
-      <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} />
+      <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} modal={isMobileLayout} />
       </div>
       {settingsOpen && <div className="settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
         <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
