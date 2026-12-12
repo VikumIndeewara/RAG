@@ -11,14 +11,28 @@ import { checkProcessor } from "@/lib/processor/extraction";
  * tier's compute hours, and a monitor pinging it every few minutes would keep
  * it awake around the clock.
  */
+const DATABASE_TIMEOUT_MS = 3_000;
+
+/** Resolves to { ok: false } if the query fails or takes longer than the deadline. */
+async function checkDatabaseWithDeadline() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<{ ok: false }>((resolve) => {
+    timer = setTimeout(() => resolve({ ok: false }), DATABASE_TIMEOUT_MS);
+  });
+  const query = db.execute(sql`SELECT 1`).then(() => ({ ok: true }), () => ({ ok: false }));
+  try {
+    return await Promise.race([query, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function GET(request: Request) {
   const checkDatabase = new URL(request.url).searchParams.get("db") === "1";
   const started = Date.now();
   const [processor, database] = await Promise.all([
     checkProcessor(serverEnv.PDF_PROCESSOR_URL),
-    checkDatabase
-      ? db.execute(sql`SELECT 1`).then(() => ({ ok: true }), () => ({ ok: false }))
-      : Promise.resolve(null),
+    checkDatabase ? checkDatabaseWithDeadline() : Promise.resolve(null),
   ]);
   const processorOk = processor.online && processor.extractor !== null;
   const healthy = processorOk && (database?.ok ?? true);

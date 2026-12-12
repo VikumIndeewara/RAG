@@ -7,6 +7,7 @@ import { chatAttachments } from "@/app/db/schemas/chat-attachment-schema";
 import { auth } from "@/lib/auth/auth";
 import { DEFAULT_RELEVANCE_THRESHOLD, searchRelevantChunks } from "@/lib/retrieval/search";
 import { answerFromRetrievedChunks } from "@/lib/ai/answer";
+import { resolveModel } from "@/lib/ai/models";
 import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
 import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
 import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
@@ -72,6 +73,13 @@ export async function POST(request: Request) {
     if (existingAttachmentIds.length + newlyAttachedCount > 5) {
       return Response.json({ error: "A conversation can use up to five attached PDFs." }, { status: 400 });
     }
+  }
+
+  // Reject unknown models before they use up the shared budget below.
+  try {
+    await resolveModel(model);
+  } catch {
+    return Response.json({ error: "Choose a valid AI model." }, { status: 400 });
   }
 
   // Global spend cap: counted only for valid requests, before anything is
