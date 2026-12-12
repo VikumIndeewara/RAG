@@ -41,8 +41,8 @@ const RULES: Record<RateLimitedAction, Rule> = {
     anonymous: serverEnv.RATE_LIMIT_ADMIN_LOGIN,
     windowMs: ADMIN_LOGIN_WINDOW_MS,
   },
-  // Spend cap: AI-answered questions per 24 hours across all users together.
-  // Each question makes 1–3 LLM calls (rewrite, optional summary, answer).
+  // Spend cap: chat questions processed per 24 hours across all users together.
+  // Each can make up to 3 LLM calls (rewrite, optional summary, answer).
   ai_questions: {
     loggedIn: serverEnv.AI_DAILY_QUESTION_LIMIT,
     anonymous: serverEnv.AI_DAILY_QUESTION_LIMIT,
@@ -67,24 +67,16 @@ export async function checkRateLimit(action: RateLimitedAction, userId: string |
   const rule = RULES[action];
   const requesterKey = rule.global ? "global" : getRequesterKey(userId, requestHeaders);
   const limit = userId ? rule.loggedIn : rule.anonymous;
-  const eventId = randomUUID();
   const result = await db.execute(sql<{ allowed: boolean; retry_after_seconds: number }>`
     SELECT * FROM consume_rate_limit(
-      ${action}, ${requesterKey}, ${limit}, ${rule.windowMs}, ${eventId}
+      ${action}, ${requesterKey}, ${limit}, ${rule.windowMs}, ${randomUUID()}
     )
   `);
   const outcome = result.rows[0];
   return {
     allowed: outcome.allowed,
     retryAfterSeconds: Number(outcome.retry_after_seconds),
-    /** Pass to releaseRateLimit to give the unit back. */
-    eventId,
   };
-}
-
-/** Gives back one unit counted by checkRateLimit, e.g. when the work turned out not to be needed. */
-export async function releaseRateLimit(eventId: string) {
-  await db.execute(sql`DELETE FROM rate_limit_events WHERE id = ${eventId}`);
 }
 
 export function rateLimitResponse(retryAfterSeconds: number, message = "Your Request Limitation Has Been Exceeded.") {

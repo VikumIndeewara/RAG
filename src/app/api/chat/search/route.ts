@@ -11,7 +11,7 @@ import { resolveModel } from "@/lib/ai/models";
 import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
 import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
 import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
-import { checkRateLimit, rateLimitResponse, releaseRateLimit } from "@/lib/rateLimit/rate-limit";
+import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 import { summarizeExtraction } from "@/lib/processor/extraction-methods";
 import { reportError } from "@/lib/observability/report-error";
 
@@ -82,8 +82,9 @@ export async function POST(request: Request) {
     return Response.json({ error: "Choose a valid AI model." }, { status: 400 });
   }
 
-  // Global spend cap: counted only for valid requests, before anything is
-  // saved or any model is called.
+  // Global spend cap: every valid question counts, even one that ends in "no
+  // relevant material", because rewriting and summarising can call a model
+  // before retrieval. Checked before anything is saved or any model is called.
   const aiBudget = await checkRateLimit("ai_questions", null, request.headers);
   if (!aiBudget.allowed) {
     return rateLimitResponse(aiBudget.retryAfterSeconds, "The assistant has reached its daily usage limit.");
@@ -140,8 +141,6 @@ export async function POST(request: Request) {
       ...attachmentPassages.map((passage) => ({ name: passage.filename, method: passage.extractionMethod })),
     ]);
     if (!results.length && !attachmentPassages.length && !imageAttachments.length) {
-      // No AI answer is generated, so give the shared budget unit back.
-      await releaseRateLimit(aiBudget.eventId).catch((error: unknown) => reportError(error, { area: "chat", step: "release-ai-budget" }));
       const answer = "No relevant material found in your resources.";
       await saveAnswer(answer);
       return Response.json({
