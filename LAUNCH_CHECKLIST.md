@@ -59,8 +59,6 @@ operator can do or check.
       app got wrong, and re-run the eval after search changes. The file is in
       git history permanently, so remove names, contact details and anything
       identifying first, or write a similar question of your own instead.
-- [ ] Fix the Docling extraction dropping the letter "s" in some PDFs
-      ("stati tic"), then re-index those documents and re-run the eval.
 - [ ] Known issue: migrating a brand-new, empty database fails, because
       `20261204210000_add_retrieval_metadata` and `20261205174041_slow_ares`
       both create `documents` (the second without `IF NOT EXISTS`). Existing
