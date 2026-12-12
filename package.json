@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --test src/app/api/upload/upload-validation.test.mjs src/lib/processor/extraction.test.mjs",
+    "test": "node --experimental-strip-types --test src/app/api/upload/upload-validation.test.mjs src/lib/processor/extraction.test.mjs src/lib/observability/scrub-event.test.mjs",
     "test:ownership": "node --import tsx --experimental-test-module-mocks --test tests/ownership.test.ts",
     "lint": "eslint",
     "db:migrate": "drizzle-kit migrate",
@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",
+    "@sentry/nextjs": "11.27.0",
     "@t3-oss/env-nextjs": "^0.13.11",
     "better-auth": "^1.7.28",
     "dotenv": "^18.0.10",

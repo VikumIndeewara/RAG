@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { auth } from "@/lib/auth/auth";
 import { DEFAULT_RELEVANCE_THRESHOLD, searchRelevantChunks } from "@/lib/retrieval/search";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
+import { reportError } from "@/lib/observability/report-error";
 
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     const results = await searchRelevantChunks({ userId: session.user.id, query: payload.query, limit: 50 });
     return Response.json({ results, relevanceThreshold: DEFAULT_RELEVANCE_THRESHOLD });
   } catch (error) {
-    console.error("Resource search failed:", error);
+    reportError(error, { area: "resource-search" });
     return Response.json({ error: "Resource retrieval failed. Check the embedding service and database connection." }, { status: 503 });
   }
 }

@@ -3,12 +3,21 @@ import { sql } from "drizzle-orm";
 import { db } from "@/app/db/db";
 import { serverEnv } from "@/data/serverenv";
 
-type RateLimitedAction = "search" | "chat" | "upload" | "admin_login";
+type RateLimitedAction = "search" | "chat" | "upload" | "admin_login" | "ai_questions";
 
 const WINDOW_MS = serverEnv.RATE_LIMIT_WINDOW_HOURS * 60 * 60 * 1000;
 const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-const RULES: Record<RateLimitedAction, { loggedIn: number; anonymous: number; windowMs: number }> = {
+type Rule = {
+  loggedIn: number;
+  anonymous: number;
+  windowMs: number;
+  /** One shared counter for everyone instead of one per user or IP. */
+  global?: boolean;
+};
+
+const RULES: Record<RateLimitedAction, Rule> = {
   search: {
     loggedIn: serverEnv.RATE_LIMIT_SEARCH_LOGIN,
     anonymous: serverEnv.RATE_LIMIT_SEARCH_NOT_LOGGED_IN,
@@ -32,6 +41,14 @@ const RULES: Record<RateLimitedAction, { loggedIn: number; anonymous: number; wi
     anonymous: serverEnv.RATE_LIMIT_ADMIN_LOGIN,
     windowMs: ADMIN_LOGIN_WINDOW_MS,
   },
+  // Spend cap: chat questions processed per 24 hours across all users together.
+  // Each can make up to 3 LLM calls (rewrite, optional summary, answer).
+  ai_questions: {
+    loggedIn: serverEnv.AI_DAILY_QUESTION_LIMIT,
+    anonymous: serverEnv.AI_DAILY_QUESTION_LIMIT,
+    windowMs: DAY_MS,
+    global: true,
+  },
 };
 
 function hash(value: string) {
@@ -47,8 +64,8 @@ function getRequesterKey(userId: string | null, requestHeaders: Headers) {
 }
 
 export async function checkRateLimit(action: RateLimitedAction, userId: string | null, requestHeaders: Headers) {
-  const requesterKey = getRequesterKey(userId, requestHeaders);
   const rule = RULES[action];
+  const requesterKey = rule.global ? "global" : getRequesterKey(userId, requestHeaders);
   const limit = userId ? rule.loggedIn : rule.anonymous;
   const result = await db.execute(sql<{ allowed: boolean; retry_after_seconds: number }>`
     SELECT * FROM consume_rate_limit(
