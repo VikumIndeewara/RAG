@@ -35,7 +35,7 @@ export function getAiProviderConfig(provider: "groq" | "gemini") {
     };
   }
 
-  const apiKey = serverEnv.GEMINI_API_KEY ?? serverEnv.AI_API_KEY;
+  const apiKey = serverEnv.GEMINI_API_KEY;
   if (!apiKey) throw new Error("GEMINI_API_KEY is not configured.");
   return {
     endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",

@@ -19,12 +19,6 @@ export const serverEnv = createEnv({
       : z.url().default("http://localhost:8000"),
     // Shared secret sent to the PDF processor; must match its PDF_PROCESSOR_TOKEN.
     PDF_PROCESSOR_TOKEN: isProduction ? z.string().min(32) : z.string().min(32).optional(),
-    EMBEDDING_MODEL: z.string().optional(),
-    BASE_URL: z.string().optional(),
-    AI_BASE_URL: z.url().optional(),
-    AI_API_KEY: z.string().optional(),
-    AI_MODEL: z.string().optional(),
-    AI_MODELS: z.string().optional(),
     GROQ_API_KEY: z.string().optional(),
     GEMINI_API_KEY: z.string().optional(),
     ADMIN_USERNAME: z.string().optional(),
