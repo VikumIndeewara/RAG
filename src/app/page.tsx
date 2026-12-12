@@ -271,8 +271,11 @@ export default function Home() {
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // The menu owns this Escape: don't let it also close the source preview.
+      event.stopPropagation();
+      const focusWasInMenu = accountMenuRef.current?.contains(document.activeElement) ?? false;
       setAccountMenuOpen(false);
-      accountTriggerRef.current?.focus();
+      if (focusWasInMenu) accountTriggerRef.current?.focus();
     };
     document.addEventListener("pointerdown", closeOnOutsideClick);
     document.addEventListener("keydown", closeOnEscape);
@@ -559,7 +562,12 @@ export default function Home() {
             <ThemeToggle />
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
-              <div className="account-menu-wrap" ref={accountMenuRef}>
+              <div
+                className="account-menu-wrap"
+                ref={accountMenuRef}
+                // Close when keyboard focus moves outside the menu (e.g. Tab to the composer).
+                onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAccountMenuOpen(false); }}
+              >
                 {/* The whole avatar + name pill opens the menu (the old chevron-only button was hidden on phones). */}
                 <button ref={accountTriggerRef} className="account-pill account-trigger" type="button" aria-expanded={accountMenuOpen} aria-controls="account-menu" aria-label={`Account menu for ${user.name || "your account"}`} title="Account" onClick={() => setAccountMenuOpen((open) => !open)}>
                   <span className="account-avatar">{user.image ? <Image src={user.image} alt="" width={30} height={30} unoptimized /> : user.name?.trim().charAt(0).toUpperCase() || "U"}</span>
