@@ -241,7 +241,7 @@ html[data-theme="dark"] .theme-toggle:hover { border-color: #b7791f; background:
 .dark-mode .upload-extraction small { color: #e9bd72; }
 
 /* Delete account (profile page) */
-.danger-zone { width: 100%; margin-top: 30px; padding: 18px; border: 1px solid #f0c4c0; border-radius: 10px; background: #fff8f7; text-align: left; }
+.danger-zone { width: 100%; padding: 22px; border-radius: 12px; background: #fff; text-align: left; }
 .danger-zone h2 { margin: 0 0 8px; color: #a32b1b; font-size: 15px; font-weight: 650; }
 .danger-zone p, .danger-zone li { margin: 0 0 6px; color: #5f5f5f; font-size: 12px; line-height: 1.55; }
 .danger-zone ul { margin: 0 0 8px; padding-left: 18px; }
@@ -258,3 +258,14 @@ html[data-theme="dark"] .danger-zone h2 { color: #f19a8f; }
 html[data-theme="dark"] .danger-zone p, html[data-theme="dark"] .danger-zone li, html[data-theme="dark"] .danger-zone label { color: #c9c0bd; }
 html[data-theme="dark"] .danger-zone input { border-color: #4a4a4a; background: #1b1b1b; color: #f2f2f2; }
 html[data-theme="dark"] .danger-error { color: #f19a8f !important; }
+
+/* Delete account button and confirmation dialog (profile page) */
+.profile-delete-account { margin-top: 10px; padding: 9px 14px; border: 1px solid #e0b4ae; border-radius: 7px; background: #fff; color: #a32b1b; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
+.profile-delete-account:hover { border-color: #b42318; background: #fff7f6; }
+.delete-dialog { width: min(440px, calc(100vw - 32px)); padding: 0; border: 1px solid #f0c4c0; border-radius: 12px; background: #fff; color: #171717; box-shadow: 0 24px 70px rgb(0 0 0 / 22%); }
+.delete-dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.delete-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.delete-dialog-actions .profile-signout { margin-top: 0; }
+.delete-dialog-actions .danger-button { padding: 0 14px; }
+html[data-theme="dark"] .profile-delete-account { border-color: #5c2a24; background: #241816; color: #f19a8f; }
+html[data-theme="dark"] .delete-dialog, html[data-theme="dark"] .delete-dialog .danger-zone { border-color: #5c2a24; background: #1f1f1f; color: #f2f2f2; }

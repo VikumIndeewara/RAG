@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth/auth-client";
 import { ThemeToggle } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
@@ -15,6 +15,7 @@ async function signOutAndRefresh() {
 const CONFIRM_WORD = "DELETE";
 
 function DeleteAccount() {
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const [confirmation, setConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
@@ -49,6 +50,17 @@ function DeleteAccount() {
     }
   }
 
+  function openDialog() {
+    setConfirmation("");
+    setError("");
+    setNeedsFreshSignIn(false);
+    dialogRef.current?.showModal();
+  }
+
+  function closeDialog() {
+    if (!deleting) dialogRef.current?.close();
+  }
+
   async function signInAgain() {
     await authClient.signOut();
     // Full reload so the sign-in page starts without the old session.
@@ -56,23 +68,38 @@ function DeleteAccount() {
     window.location.href = "/auth";
   }
 
-  return <section className="danger-zone" aria-labelledby="delete-account-heading">
-    <h2 id="delete-account-heading">Delete account</h2>
-    <p>This permanently deletes your account and everything in it:</p>
-    <ul>
-      <li>the PDFs you uploaded and their searchable passages</li>
-      <li>all your conversations and chat attachments</li>
-      <li>your sign-in connections</li>
-    </ul>
-    <p>Shared study materials stay available to other users. This can&apos;t be undone.</p>
-    <form onSubmit={(event) => void deleteAccount(event)}>
-      <label htmlFor="delete-confirmation">Type <strong>{CONFIRM_WORD}</strong> to confirm</label>
-      <input id="delete-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={deleting} />
-      <button className="danger-button" type="submit" disabled={confirmation !== CONFIRM_WORD || deleting}>{deleting ? "Deleting…" : "Delete my account"}</button>
-    </form>
-    {error && <p className="danger-error" role="alert">{error}</p>}
-    {needsFreshSignIn && <button className="profile-signout" type="button" onClick={() => void signInAgain()}>Sign out and sign in again</button>}
-  </section>;
+  return <>
+    <button className="profile-delete-account" type="button" onClick={openDialog}>Delete account</button>
+    {/* Native modal dialog: traps focus, closes on Escape, and blocks the page behind it. */}
+    <dialog
+      ref={dialogRef}
+      className="delete-dialog"
+      aria-labelledby="delete-account-heading"
+      onCancel={(event) => { if (deleting) event.preventDefault(); }}
+      onClick={(event) => { if (event.target === dialogRef.current) closeDialog(); }}
+    >
+      <div className="danger-zone">
+        <h2 id="delete-account-heading">Delete your account?</h2>
+        <p>This permanently deletes your account and everything in it:</p>
+        <ul>
+          <li>the PDFs you uploaded and their searchable passages</li>
+          <li>all your conversations and chat attachments</li>
+          <li>your sign-in connections</li>
+        </ul>
+        <p>Shared study materials stay available to other users. This can&apos;t be undone.</p>
+        <form onSubmit={(event) => void deleteAccount(event)}>
+          <label htmlFor="delete-confirmation">Type <strong>{CONFIRM_WORD}</strong> to confirm</label>
+          <input id="delete-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={deleting} autoFocus />
+          <div className="delete-dialog-actions">
+            <button className="profile-signout" type="button" onClick={closeDialog} disabled={deleting}>Cancel</button>
+            <button className="danger-button" type="submit" disabled={confirmation !== CONFIRM_WORD || deleting}>{deleting ? "Deleting…" : "Delete my account"}</button>
+          </div>
+        </form>
+        {error && <p className="danger-error" role="alert">{error}</p>}
+        {needsFreshSignIn && <button className="profile-signout" type="button" onClick={() => void signInAgain()}>Sign out and sign in again</button>}
+      </div>
+    </dialog>
+  </>;
 }
 
 export default function ProfilePage() {
