@@ -36,6 +36,10 @@ export async function POST(request: Request) {
     return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
   }
 
+  if (!sourceData.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+    return Response.json({ error: "This file is not a valid PDF." }, { status: 400 });
+  }
+
   // Counted only for valid, new PDFs that are about to be processed.
   const rateLimit = await checkRateLimit("upload", session.user.id, request.headers);
   if (!rateLimit.allowed) return rateLimitResponse(rateLimit.retryAfterSeconds, "You've reached the PDF upload limit.");
