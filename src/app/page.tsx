@@ -561,7 +561,7 @@ export default function Home() {
             {isPending ? <span className="profile-loading" /> : user ? (
               <div className="account-menu-wrap" ref={accountMenuRef}>
                 {/* The whole avatar + name pill opens the menu (the old chevron-only button was hidden on phones). */}
-                <button ref={accountTriggerRef} className="account-pill account-trigger" type="button" aria-haspopup="true" aria-expanded={accountMenuOpen} aria-controls="account-menu" aria-label={`Account menu for ${user.name || "your account"}`} title="Account" onClick={() => setAccountMenuOpen((open) => !open)}>
+                <button ref={accountTriggerRef} className="account-pill account-trigger" type="button" aria-expanded={accountMenuOpen} aria-controls="account-menu" aria-label={`Account menu for ${user.name || "your account"}`} title="Account" onClick={() => setAccountMenuOpen((open) => !open)}>
                   <span className="account-avatar">{user.image ? <Image src={user.image} alt="" width={30} height={30} unoptimized /> : user.name?.trim().charAt(0).toUpperCase() || "U"}</span>
                   <span className="account-name">{user.name || "Your account"}</span>
                   <span className="account-more" aria-hidden="true"><Icon name="chevron" size={15} /></span>

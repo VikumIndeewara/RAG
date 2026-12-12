@@ -86,7 +86,7 @@ export default function ResourceSearchPage() {
   const visibleResults = uniqueDocuments.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   return <main className="resource-search-page">
-    <header className="resource-search-header">
+    <header className="resource-search-header" inert={(isMobileLayout && Boolean(previewSource)) || undefined}>
       <Link className="resource-search-brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span>SOR Study Assistant</span></Link>
       <nav aria-label="Breadcrumb"><Link href="/">Workspace</Link><span>/</span><strong>Search resources</strong></nav>
       <div className="resource-search-header-actions"><ThemeToggle /><Link className="resource-back-link" href="/">Back to chat</Link></div>

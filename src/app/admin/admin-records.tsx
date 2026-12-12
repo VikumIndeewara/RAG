@@ -253,7 +253,9 @@ export function RecordsDialog({ panel, onClose, onChanged }: { panel: "users" | 
     className="admin-records-dialog"
     aria-labelledby={panel === "users" ? "admin-users-title" : "admin-documents-title"}
     onClose={onClose}
-    onClick={(event) => { if (event.target === dialogRef.current) onClose(); }}
+    // mousedown, not click: a text selection that starts inside and ends on the backdrop
+    // produces a click targeting the dialog, which would close it by accident.
+    onMouseDown={(event) => { if (event.target === dialogRef.current) onClose(); }}
   >
     {panel && <div className="admin-records-dialog-body">
       <button className="admin-dialog-close" type="button" aria-label="Close" onClick={onClose}>×</button>
