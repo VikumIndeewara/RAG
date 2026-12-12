@@ -102,9 +102,13 @@ ones are `DATABASE_URL`, `BETTER_AUTH_SECRET`, `GROQ_API_KEY`,
 `GEMINI_API_KEY` and `PDF_PROCESSOR_TOKEN`. To use sign-in locally, add the
 GitHub or Google OAuth keys.
 
-> **Use a Neon dev branch locally.** Create a branch of your production
-> database in Neon and put its connection string in `.env`. Migrations, test
-> data and scripts then never touch real users.
+> **Use a separate Neon branch locally, never production.** Migrations,
+> tests and scripts then can't change or delete production data. A normal
+> Neon branch is a **copy** of production, including real users' documents
+> and conversations, so anything you run locally can still read them, and
+> scripts such as `scripts/reembed-chunks.mts` send that text to the
+> embedding API. If real data shouldn't be used, create a **schema-only**
+> branch in Neon (tables, no rows) or use anonymised data.
 
 ### 2. Create the database tables
 

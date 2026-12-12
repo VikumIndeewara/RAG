@@ -47,10 +47,13 @@ function Get-ContainerState {
   return $state
 }
 
+# The saved tunnel is trusted only if the process with that ID is still the same cloudflared
+# (same start time and executable). After a reboot Windows can reuse the ID for another program.
 function Get-Tunnel {
   if (-not (Test-Path $stateFile)) { return $null }
   $saved = Get-Content $stateFile -Raw | ConvertFrom-Json
-  if (Get-Process -Id $saved.pid -ErrorAction SilentlyContinue) { return $saved }
+  $process = Get-Process -Id $saved.pid -ErrorAction SilentlyContinue
+  if ($process -and $process.StartTime.ToString("o") -eq $saved.started -and $process.Path -eq $saved.path) { return $saved }
   Remove-Item $stateFile -ErrorAction SilentlyContinue
   return $null
 }
@@ -73,6 +76,12 @@ function Read-Secret([string]$name, [string]$hint) {
 
 switch ($Action) {
   "start" {
+    # 0. Refuse early if a tunnel is already open for a different local server.
+    $existingTunnel = Get-Tunnel
+    if ($existingTunnel -and $existingTunnel.target -ne $localUrl) {
+      throw "A tunnel is already open for $($existingTunnel.target). Run '.\scripts\docling.ps1 stop' first."
+    }
+
     # 1. Container
     $state = Get-ContainerState
     if (-not $state) {
@@ -82,9 +91,11 @@ switch ($Action) {
       if ($token.Length -lt 32) { throw "PDF_PROCESSOR_TOKEN must be at least 32 characters." }
       docker run -d --name $ContainerName --restart unless-stopped -p "${Port}:8080" `
         -e "PDF_PROCESSOR_TOKEN=$token" -e "GEMINI_API_KEY=$gemini" $Image | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "Couldn't create the container. Is the image downloaded (docker pull $Image)?" }
     } elseif ($state -ne "running") {
       Write-Host "Starting the '$ContainerName' container..."
       docker start $ContainerName | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "Couldn't start the '$ContainerName' container. Check: docker logs $ContainerName" }
     } else {
       Write-Host "The '$ContainerName' container is already running."
     }
@@ -97,7 +108,7 @@ switch ($Action) {
     if ($health.extractor -ne "docling") { throw "The server on port $Port reports extractor '$($health.extractor)', not 'docling'. Is this the right image?" }
     Write-Host "Docling is running locally."
 
-    # 3. Tunnel (reuse a running one)
+    # 3. Tunnel: reuse a running one (step 0 made sure it points at this local server).
     $tunnel = Get-Tunnel
     if (-not $tunnel) {
       Write-Host "Opening a Cloudflare quick tunnel..."
@@ -115,7 +126,8 @@ switch ($Action) {
         }
       }
       if (-not $url) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue; throw "The tunnel didn't start. See $logFile" }
-      $tunnel = [pscustomobject]@{ pid = $process.Id; url = $url }
+      $started = (Get-Process -Id $process.Id).StartTime.ToString("o")
+      $tunnel = [pscustomobject]@{ pid = $process.Id; started = $started; path = $cloudflared; target = $localUrl; url = $url }
       $tunnel | ConvertTo-Json | Set-Content -Path $stateFile -Encoding utf8
     } else {
       Write-Host "Reusing the tunnel that is already open."
@@ -138,12 +150,15 @@ switch ($Action) {
         Start-Sleep -Seconds 4
       }
     }
-    if (-not $remote) { Write-Warning "The tunnel URL isn't answering yet. Try '.\scripts\docling.ps1 status' in a minute." }
-
     try { Set-Clipboard -Value $tunnel.url; $copied = " (copied to the clipboard)" } catch { $copied = "" }
     Write-Host ""
-    Write-Host "Docling is online at: $($tunnel.url)$copied" -ForegroundColor Green
-    Write-Host "Next: admin dashboard > PDF extraction > paste it into 'Docling server URL', choose Docling, Save."
+    if ($remote) {
+      Write-Host "Docling is online at: $($tunnel.url)$copied" -ForegroundColor Green
+      Write-Host "Next: admin dashboard > PDF extraction > paste it into 'Docling server URL', choose Docling, Save."
+    } else {
+      Write-Warning "Docling runs locally, but the tunnel $($tunnel.url) isn't reachable yet$copied."
+      Write-Host "Check again in a minute with '.\scripts\docling.ps1 status' before using it in the admin dashboard."
+    }
     Write-Host "Stop with: .\scripts\docling.ps1 stop"
   }
 
@@ -172,6 +187,7 @@ switch ($Action) {
     }
     if ((Get-ContainerState) -eq "running") {
       docker stop $ContainerName | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw "Couldn't stop the '$ContainerName' container. Try: docker stop $ContainerName" }
       Write-Host "Container '$ContainerName' stopped. New PDFs will use pypdf until you start Docling again."
     }
   }

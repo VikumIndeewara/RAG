@@ -123,14 +123,30 @@ the app checking for Docling.
 
 ## Doing it by hand (without the script)
 
-On macOS or Linux, or to see each step:
+On macOS or Linux, or to see each step. Only the first command differs
+between shells, because line continuations differ.
+
+**macOS / Linux (bash, zsh):**
+
+```sh
+# First time only: create the container.
+docker run -d --name docling --restart unless-stopped -p 8080:8080 \
+  -e PDF_PROCESSOR_TOKEN="<token>" -e GEMINI_API_KEY="<key>" \
+  vikumz2k/pdf-processor:latest
+```
+
+**Windows (PowerShell):**
 
 ```powershell
 # First time only: create the container.
 docker run -d --name docling --restart unless-stopped -p 8080:8080 `
   -e PDF_PROCESSOR_TOKEN="<token>" -e GEMINI_API_KEY="<key>" `
   vikumz2k/pdf-processor:latest
+```
 
+Then, in any shell:
+
+```sh
 # Later: start it again.
 docker start docling
 
