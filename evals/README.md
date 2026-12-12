@@ -51,6 +51,3 @@ cutoff (set for the previous model) let everything through.
   questions from users over time, especially ones that went wrong.
 - The cases refer to documents by title, so they only work on a database
   that has those documents (the dev branch copies production).
-- Docling's text for these PDFs is missing the letter "s" ("stati tic",
-  "de ign"), a font-encoding problem. Retrieval still works well, but fixing
-  extraction may change the scores; re-run the eval after any fix.

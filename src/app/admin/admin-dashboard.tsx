@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/brand-logo";
 import { ExtractionSettings } from "./extraction-settings";
+import { DocumentsPanel, UsersPanel } from "./admin-records";
 
 type Metrics = {
   users: number;
@@ -75,6 +76,8 @@ export function AdminDashboard() {
   const router = useRouter();
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [storage, setStorage] = useState<Storage | null>(null);
+  // Which record list is open below the cards: clicking Users or Resources toggles it.
+  const [openPanel, setOpenPanel] = useState<"users" | "documents" | null>(null);
   const [updatedAt, setUpdatedAt] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -198,7 +201,18 @@ export function AdminDashboard() {
       <div className="admin-title-row"><div><p className="admin-eyebrow">ADMINISTRATION</p><h1>Dashboard</h1><p className="admin-description">A live overview of stored application activity.</p></div><button className="admin-refresh" type="button" onClick={() => void loadOverview()} disabled={loading}>{loading ? "Refreshing…" : "Refresh data"}</button></div>
       {error && <div className="admin-error admin-banner" role="alert">{error}</div>}
       {loading && !metrics ? <div className="admin-loading" role="status">Loading dashboard data…</div> : <div className="admin-metric-grid">
-        {cards.map((card) => <article className="admin-metric-card" key={card.key}><p>{card.label}</p><strong>{metrics?.[card.key].toLocaleString() ?? "—"}</strong><span>{card.detail}</span></article>)}
+        {cards.map((card) => {
+          const panel = card.key === "users" ? "users" : card.key === "documents" ? "documents" : null;
+          const body = <><p>{card.label}</p><strong>{metrics?.[card.key].toLocaleString() ?? "—"}</strong><span>{card.detail}</span></>;
+          if (!panel) return <article className="admin-metric-card" key={card.key}>{body}</article>;
+          const open = openPanel === panel;
+          return <button className={`admin-metric-card is-clickable${open ? " is-open" : ""}`} type="button" key={card.key} aria-expanded={open} aria-controls={`admin-panel-${panel}`} onClick={() => setOpenPanel(open ? null : panel)}>
+            {body}<em>{open ? "Hide list ↑" : "View and manage ↓"}</em>
+          </button>;
+        })}
+      </div>}
+      {openPanel && <div id={`admin-panel-${openPanel}`}>
+        {openPanel === "users" ? <UsersPanel onChanged={() => void loadOverview()} /> : <DocumentsPanel onChanged={() => void loadOverview()} />}
       </div>}
       {storage && <StorageMeter storage={storage} />}
       {updatedAt && <p className="admin-updated">Updated {new Date(updatedAt).toLocaleString()}</p>}

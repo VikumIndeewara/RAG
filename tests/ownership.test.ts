@@ -26,13 +26,14 @@ if (TEST_DATABASE_URL) {
 
 const EMBEDDING = Array.from({ length: 1024 }, () => 1 / 32); // unit vector
 let signedInUserId: string | null = null;
+let adminCookie: string | null = null;
 
 // Test doubles: the signed-in user, request headers, and the embedding service.
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", {
   namedExports: {
     headers: async () => new Headers(),
-    cookies: async () => ({ get: () => undefined, set: () => undefined }),
+    cookies: async () => ({ get: () => (adminCookie ? { value: adminCookie } : undefined), set: () => undefined }),
   },
 });
 mock.module("@/lib/auth/auth", {
@@ -283,6 +284,53 @@ describeWithDb("ownership: user A can't reach user B's data", () => {
       assert.equal(await count(schema.chatAttachments, eq(schema.chatAttachments.id, ids.attB)), 1, "B's attachment was deleted");
       assert.equal(await count(schema.rateLimitEvents, eq(schema.rateLimitEvents.requesterKey, keyFor(B))), 1, "B's rate-limit events were deleted");
       assert.equal(await count(schema.documents, eq(schema.documents.id, ids.docShared)), 1, "the shared document was deleted");
+    });
+  });
+
+  // After account deletion, which still needs B's data.
+  describe("admin user and document management", () => {
+    const userRoute = () => import("@/app/api/admin/users/[userId]/route");
+    const documentRoute = () => import("@/app/api/admin/documents/[documentId]/route");
+
+    it("rejects every admin route without an admin session", async () => {
+      adminCookie = null;
+      asUser(B); // a signed-in ordinary user is still not an admin
+      const users = await import("@/app/api/admin/users/route");
+      const docs = await import("@/app/api/admin/documents/route");
+      assert.equal((await users.GET()).status, 401);
+      assert.equal((await docs.GET()).status, 401);
+      assert.equal((await (await userRoute()).DELETE(new Request("http://test"), params({ userId: B }))).status, 401);
+      assert.equal((await (await documentRoute()).DELETE(new Request("http://test"), params({ documentId: ids.docB }))).status, 401);
+      const [still] = await db.select().from(schema.documents).where(eq(schema.documents.id, ids.docB));
+      assert.ok(still, "a non-admin deleted a document");
+    });
+
+    it("lets an admin list users and documents, with descriptions", async () => {
+      const { createAdminSessionToken } = await import("@/lib/auth/admin-auth");
+      adminCookie = createAdminSessionToken();
+      const { users } = await (await (await import("@/app/api/admin/users/route")).GET()).json() as { users: { id: string; documents: number }[] };
+      assert.equal(users.find((item) => item.id === B)?.documents, 1);
+      const { documents } = await (await (await import("@/app/api/admin/documents/route")).GET()).json() as { documents: { id: string; owner: unknown; description: { opening: string | null } }[] };
+      const sharedDoc = documents.find((item) => item.id === ids.docShared);
+      assert.equal(sharedDoc?.owner, null);
+      assert.match(sharedDoc?.description.opening ?? "", /shared/);
+    });
+
+    it("lets an admin delete a document and its chunks", async () => {
+      const response = await (await documentRoute()).DELETE(new Request("http://test"), params({ documentId: ids.docB }));
+      assert.equal(response.status, 200);
+      assert.equal(await db.$count(schema.documents, eq(schema.documents.id, ids.docB)), 0);
+      assert.equal(await db.$count(schema.chunks, eq(schema.chunks.documentId, ids.docB)), 0);
+    });
+
+    it("lets an admin delete a user and everything they own", async () => {
+      const response = await (await userRoute()).DELETE(new Request("http://test"), params({ userId: B }));
+      assert.equal(response.status, 200);
+      assert.equal(await db.$count(schema.user, eq(schema.user.id, B)), 0);
+      assert.equal(await db.$count(schema.conversations, eq(schema.conversations.userId, B)), 0);
+      assert.equal(await db.$count(schema.chatAttachments, eq(schema.chatAttachments.userId, B)), 0);
+      assert.equal(await db.$count(schema.documents, eq(schema.documents.id, ids.docShared)), 1, "the shared document was deleted");
+      adminCookie = null;
     });
   });
 });
