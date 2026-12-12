@@ -39,6 +39,12 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run lint
       - run: npm test
+      # Calls the real routes as user A against user B's data. Needs the
+      # TEST_DATABASE_URL secret (a non-production Neon branch); skipped without it.
+      - name: Ownership tests
+        run: npm run test:ownership
+        env:
+          TEST_DATABASE_URL: ${{ secrets.TEST_DATABASE_URL }}
       - run: npm run build
 
   processor:

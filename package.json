@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "test": "node --experimental-strip-types --test src/app/api/upload/upload-validation.test.mjs src/lib/processor/extraction.test.mjs",
+    "test:ownership": "node --import tsx --experimental-test-module-mocks --test tests/ownership.test.ts",
     "lint": "eslint",
     "db:migrate": "drizzle-kit migrate",
     "db:generate": "drizzle-kit generate",
@@ -27,6 +28,7 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
+    "server-only": "0.0.1",
     "workflow": "^5.9.0",
     "zod": "^4.6.7"
   },
