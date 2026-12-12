@@ -34,6 +34,8 @@ export const serverEnv = createEnv({
     RATE_LIMIT_UPLOAD_LOGIN: z.coerce.number().int().nonnegative().default(10),
     // Admin sign-in attempts per IP address per 15 minutes.
     RATE_LIMIT_ADMIN_LOGIN: z.coerce.number().int().positive().default(5),
+    // Database storage allowance shown on the admin dashboard (Neon free tier: 512 MB).
+    DATABASE_STORAGE_LIMIT_MB: z.coerce.number().positive().default(512),
   },
   experimental__runtimeEnv: process.env,
   emptyStringAsUndefined: true,
