@@ -1,43 +1,185 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SOR Study Assistant
 
-## Getting Started
+A retrieval-augmented (RAG) study assistant for Statistics & Operations
+Research lecture material. Students upload their notes, search them by
+meaning, and chat with an assistant that answers **only from those notes**,
+citing the exact document and page for every claim. If nothing relevant is
+found, it says so instead of guessing.
 
-First, run the development server:
+## Features
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- **Grounded chat:** answers are generated only from retrieved passages, with
+  `[S1]`-style citations that open the source PDF at the cited page. Off-topic
+  questions get "No relevant material found".
+- **Resource search:** hybrid search (vector similarity plus keyword ranking)
+  across your own uploads and shared materials.
+- **Uploads and chat attachments:** PDFs are extracted, chunked and embedded.
+  You can attach PDFs or images to a single conversation.
+- **Two PDF extractors:**
+  - **pypdf:** always on and lightweight.
+  - **Docling:** layout, tables and OCR. It runs on an admin's computer through
+    a tunnel and is used automatically whenever it's online. The app falls back
+    to pypdf when it isn't.
+- **Admin dashboard:**
+  - usage metrics and a database storage meter;
+  - users and documents lists with delete;
+  - Google Drive bulk import;
+  - extractor settings.
+- **Accounts:** GitHub and Google sign-in, profile page, and self-service
+  account deletion.
+- **Responsive UI:** works on phones, tablets and desktop. It has a drawer
+  navigation, a composer that grows as you type, full-screen source sheets,
+  light and dark themes, and keyboard-accessible dialogs.
+- **Production safeguards:**
+  - per-user and per-IP rate limits;
+  - a global daily AI spend cap;
+  - a health check endpoint;
+  - privacy-safe error tracking with Sentry (no personal data is sent);
+  - ownership tests that block data leaks between users.
+
+## Architecture
+
+```
+Browser ──> Next.js app on Vercel (UI, auth, API routes)
+              ├──> Neon Postgres + pgvector   users, documents, chunks, vectors, chats
+              ├──> Groq / Gemini              answer generation (Groq first, Gemini fallback)
+              ├──> PDF processor (pypdf)      always on, e.g. Render: extraction + embeddings
+              └──> PDF processor (Docling)    optional, an admin's PC via a Cloudflare tunnel
+                                              (falls back to pypdf when it's offline)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Both processors are FastAPI services with the same API. They create
+1024-dimension embeddings with Gemini `gemini-embedding-001`, so search works
+the same whichever one indexed a document.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Tech stack
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Area | Technology |
+|---|---|
+| App | Next.js 16 (App Router), React 19, TypeScript |
+| Auth | Better Auth (GitHub, Google) |
+| Database | Neon Postgres with pgvector, Drizzle ORM |
+| Background jobs | Vercel Workflow (Google Drive imports) |
+| AI | Groq (`openai/gpt-oss-120b`), Gemini (fallback chat and embeddings) |
+| PDF processing | FastAPI with pypdf or Docling, in Docker |
+| Monitoring | Sentry, `/api/health` |
+| CI | GitHub Actions, CodeRabbit reviews |
 
-## Learn More
+## Repository layout
 
-To learn more about Next.js, take a look at the following resources:
+```
+src/app/                    Pages and API routes (chat, search, upload, admin, profile)
+src/lib/                    Server logic: retrieval, AI, auth, processor client, rate limits
+src/db/migrations/          SQL migrations (applied with drizzle-kit)
+src/services/pdf-processor/       Docling processor (FastAPI, Docker)
+src/services/pdf-processor-lite/  pypdf processor (FastAPI, Docker)
+tests/ownership.test.ts     Cross-user data isolation tests
+evals/                      RAG retrieval evaluation set and results
+scripts/                    Re-embedding, the RAG eval, and the Docling helper
+docs/                       Guides (Docling local setup)
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Getting started (local development)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Prerequisites
 
-## Deploy on Vercel
+- Node.js 24+
+- A [Neon](https://neon.tech) database. Use a **dev branch**, not production
+  (see below).
+- A Gemini API key, used for embeddings and fallback chat.
+- A Groq API key, used for chat answers.
+- Either Docker, or Python 3.12, to run a PDF processor.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### 1. Install and configure
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
-# Admin Google Drive imports
+```powershell
+npm install
+Copy-Item .env.example .env
+```
 
-The admin dashboard can index every PDF in a Google Drive folder using a durable Vercel Workflow. Configure `GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL` and `GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY` in the Next.js/Vercel environment, enable the Google Drive API for the service account's project, and share each source folder with the service account email as a viewer. Store the private key with its line breaks escaped as `\\n` when entering it in an environment variable.
+Fill in `.env`. Every variable is described in `.env.example`. The required
+ones are `DATABASE_URL`, `BETTER_AUTH_SECRET`, `GROQ_API_KEY`,
+`GEMINI_API_KEY` and `PDF_PROCESSOR_TOKEN`. To use sign-in locally, add the
+GitHub or Google OAuth keys.
 
-Set `PDF_PROCESSOR_URL` to the reachable FastAPI processor URL and `PDF_PROCESSOR_TOKEN` to a shared secret of at least 32 characters (both are required in production, and the production URL must use `https://`, such as the Cloud Run service URL, because every request carries the token). The processor must be started with the same `PDF_PROCESSOR_TOKEN`. The processor must provide `/extract-pdf` and `/embed-batch`; configure its embedding provider as described in `src/services/pdf-processor/README.md`. Apply `src/db/migrations/20261208120000_bulk_drive_import/migration.sql` before starting imports. Vercel deployments must use the `withWorkflow` Next.js integration already configured in `next.config.ts`.
+> **Use a Neon dev branch locally.** Create a branch of your production
+> database in Neon and put its connection string in `.env`. Migrations, test
+> data and scripts then never touch real users.
 
-Imports are limited to one active batch at a time and process at most three PDFs concurrently. Transient network, rate-limit, and server failures retry up to three times with a short backoff. Indexed files are persisted by Drive file ID and skipped on later runs; the dashboard can retry only failed files from a completed batch. Drive-imported documents have no user owner and are included in every signed-in user's resource search.
+### 2. Create the database tables
+
+```powershell
+npm run db:migrate
+```
+
+### 3. Start a PDF processor
+
+The lightweight pypdf processor is enough for development:
+
+```powershell
+cd src/services/pdf-processor-lite
+pip install -r requirements.txt
+$env:PDF_PROCESSOR_TOKEN = "<same value as in .env>"
+$env:GEMINI_API_KEY = "<your Gemini key>"
+uvicorn main:app --port 8000
+```
+
+`PDF_PROCESSOR_URL` defaults to `http://localhost:8000` in development. For
+higher-quality extraction with Docling, see
+[docs/DOCLING_LOCAL_SETUP.md](docs/DOCLING_LOCAL_SETUP.md).
+
+### 4. Run the app
+
+```powershell
+npm run dev
+```
+
+Open http://localhost:3000. The admin dashboard is at `/admin`; set
+`ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` to use it.
+
+## Testing
+
+| Command | What it checks |
+|---|---|
+| `npm run lint` and `npx tsc --noEmit` | Lint and types |
+| `npm test` | Unit tests: upload validation, extractor selection, Sentry privacy scrubbing |
+| `npm run test:ownership` | Calls the real API routes as one user against another user's data. Needs `TEST_DATABASE_URL` pointing to a **non-production** database |
+| `npm run eval:rag` | Retrieval quality: hit@1/3/5, MRR, and off-topic rejection. See [evals/README.md](evals/README.md) |
+
+CI runs lint, types, unit tests, ownership tests and a production build on
+every pull request, and builds and smoke-tests both processor images.
+
+## Deployment
+
+| Part | Where | Notes |
+|---|---|---|
+| Next.js app | Vercel | Set the production environment variables; `PDF_PROCESSOR_URL` must be `https://` |
+| pypdf processor | Render (free plan) | Docker image `pdf-processor-lite`, published by CI on merges to `main` |
+| Docling processor | An admin's computer | Optional; see [docs/DOCLING_LOCAL_SETUP.md](docs/DOCLING_LOCAL_SETUP.md) |
+| Database | Neon | Production branch for Vercel; dev branch for local and preview deployments |
+
+Deployment details for the processors are in
+[src/services/pdf-processor/README.md](src/services/pdf-processor/README.md).
+Pre-launch steps are in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
+
+## More documentation
+
+- [docs/DOCLING_LOCAL_SETUP.md](docs/DOCLING_LOCAL_SETUP.md): run Docling on
+  your computer and connect it through a tunnel.
+- [src/services/pdf-processor/README.md](src/services/pdf-processor/README.md):
+  processor API, environment and deployment.
+- [evals/README.md](evals/README.md): the RAG evaluation set and how to use it.
+- [AUTH_SETUP.md](AUTH_SETUP.md): sign-in and Google Drive import setup.
+- [SOFTWARE_ARCHITECTURE.md](SOFTWARE_ARCHITECTURE.md): detailed architecture
+  notes.
+- [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md): operator checklist.
+
+## Privacy and security
+
+- Every user's documents, conversations and attachments are private to them.
+  The ownership tests enforce this in CI.
+- The PDF processors accept requests only with the shared
+  `PDF_PROCESSOR_TOKEN`.
+- Sentry error reports contain no IP addresses, cookies, headers, request
+  bodies, breadcrumbs or user details.
+- Users can delete their account and all their data from their profile page.
