@@ -124,6 +124,10 @@ request (a search or an upload) waits up to a minute while it starts.
 
 ### 3. Docling on your computer
 
+The step-by-step guide, including a one-command helper script
+(`scripts/docling.ps1`), is in [docs/DOCLING_LOCAL_SETUP.md](../../../docs/DOCLING_LOCAL_SETUP.md).
+The manual commands are:
+
 Install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
 (`winget install --id Cloudflare.cloudflared`), then:
 
