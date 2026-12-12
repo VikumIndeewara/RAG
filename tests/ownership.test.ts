@@ -249,4 +249,40 @@ describeWithDb("ownership: user A can't reach user B's data", () => {
       assert.deepEqual(remaining.map((row) => row.id), [ids.convB], "only A's conversation should be gone");
     });
   });
+
+  // Last of all: deletes user A, as "Delete account" does (Better Auth deletes
+  // the user row, then src/lib/auth/auth.ts afterDelete clears rate-limit events).
+  describe("account deletion", () => {
+    it("removes all of A's data and nothing of B's or shared data", async () => {
+      // Give A fresh data in every table first (bulk delete above removed some).
+      await db.insert(schema.conversations).values({ id: ids.convA, userId: A, topic: "A's conversation" });
+      await db.insert(schema.conversationMessages).values({ id: id("msg-a2"), conversationId: ids.convA, role: "user", content: "A again" });
+      await db.insert(schema.chatAttachments).values({ id: ids.attA, userId: A, conversationId: ids.convA, filename: "a-attachment.pdf" });
+      await db.insert(schema.chatAttachmentChunks).values({ id: id("att-chunk-a2"), attachmentId: ids.attA, userId: A, chunkIndex: 0, embedding: EMBEDDING, text: "A's attachment" });
+      const keyFor = (userId: string) => `user:${createHash("sha256").update(userId).digest("hex")}`;
+      await db.insert(schema.rateLimitEvents).values([
+        { id: id("rl-a"), action: "chat", requesterKey: keyFor(A) },
+        { id: id("rl-b"), action: "chat", requesterKey: keyFor(B) },
+      ]);
+
+      const { deleteRateLimitEventsForUser } = await import("@/lib/rateLimit/rate-limit");
+      await db.delete(schema.user).where(eq(schema.user.id, A));
+      await deleteRateLimitEventsForUser(A);
+
+      const count = db.$count.bind(db);
+      assert.equal(await count(schema.documents, eq(schema.documents.id, ids.docA)), 0, "A's document survived");
+      assert.equal(await count(schema.chunks, eq(schema.chunks.userId, A)), 0, "A's chunks survived");
+      assert.equal(await count(schema.conversations, eq(schema.conversations.userId, A)), 0, "A's conversations survived");
+      assert.equal(await count(schema.conversationMessages, eq(schema.conversationMessages.conversationId, ids.convA)), 0, "A's messages survived");
+      assert.equal(await count(schema.chatAttachments, eq(schema.chatAttachments.userId, A)), 0, "A's attachments survived");
+      assert.equal(await count(schema.chatAttachmentChunks, eq(schema.chatAttachmentChunks.userId, A)), 0, "A's attachment chunks survived");
+      assert.equal(await count(schema.rateLimitEvents, eq(schema.rateLimitEvents.requesterKey, keyFor(A))), 0, "A's rate-limit events survived");
+
+      assert.equal(await count(schema.documents, eq(schema.documents.id, ids.docB)), 1, "B's document was deleted");
+      assert.equal(await count(schema.conversations, eq(schema.conversations.id, ids.convB)), 1, "B's conversation was deleted");
+      assert.equal(await count(schema.chatAttachments, eq(schema.chatAttachments.id, ids.attB)), 1, "B's attachment was deleted");
+      assert.equal(await count(schema.rateLimitEvents, eq(schema.rateLimitEvents.requesterKey, keyFor(B))), 1, "B's rate-limit events were deleted");
+      assert.equal(await count(schema.documents, eq(schema.documents.id, ids.docShared)), 1, "the shared document was deleted");
+    });
+  });
 });
