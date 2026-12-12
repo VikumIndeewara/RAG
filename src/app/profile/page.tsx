@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth/auth-client";
 import { ThemeToggle } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
@@ -9,6 +10,61 @@ import { BrandLogo } from "@/components/brand-logo";
 async function signOutAndRefresh() {
   await authClient.signOut();
   window.location.reload();
+}
+
+const CONFIRM_WORD = "DELETE";
+
+function DeleteAccount() {
+  const [confirmation, setConfirmation] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+  const [needsFreshSignIn, setNeedsFreshSignIn] = useState(false);
+
+  async function deleteAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (confirmation !== CONFIRM_WORD) return;
+    setDeleting(true);
+    setError("");
+    const { error: deleteError } = await authClient.deleteUser();
+    if (!deleteError) {
+      // Full reload, not client navigation, so no cached session survives the deletion.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.href = "/?account=deleted";
+      return;
+    }
+    setDeleting(false);
+    if (deleteError.code === "SESSION_EXPIRED") {
+      setNeedsFreshSignIn(true);
+      setError("For your security, sign in again before deleting your account. Then come back to this page.");
+    } else {
+      setError("Your account couldn't be deleted. Please try again.");
+    }
+  }
+
+  async function signInAgain() {
+    await authClient.signOut();
+    // Full reload so the sign-in page starts without the old session.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = "/auth";
+  }
+
+  return <section className="danger-zone" aria-labelledby="delete-account-heading">
+    <h2 id="delete-account-heading">Delete account</h2>
+    <p>This permanently deletes your account and everything in it:</p>
+    <ul>
+      <li>the PDFs you uploaded and their searchable passages</li>
+      <li>all your conversations and chat attachments</li>
+      <li>your sign-in connections</li>
+    </ul>
+    <p>Shared study materials stay available to other users. This can&apos;t be undone.</p>
+    <form onSubmit={(event) => void deleteAccount(event)}>
+      <label htmlFor="delete-confirmation">Type <strong>{CONFIRM_WORD}</strong> to confirm</label>
+      <input id="delete-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" spellCheck={false} disabled={deleting} />
+      <button className="danger-button" type="submit" disabled={confirmation !== CONFIRM_WORD || deleting}>{deleting ? "Deleting…" : "Delete my account"}</button>
+    </form>
+    {error && <p className="danger-error" role="alert">{error}</p>}
+    {needsFreshSignIn && <button className="profile-signout" type="button" onClick={() => void signInAgain()}>Sign out and sign in again</button>}
+  </section>;
 }
 
 export default function ProfilePage() {
@@ -33,6 +89,7 @@ export default function ProfilePage() {
             <p className="card-description">Your SOR Study Assistant account details.</p>
             <div className="profile-details"><span className="profile-label">EMAIL ADDRESS</span><span className="profile-email">{user.email}</span></div>
             <button className="profile-signout" type="button" onClick={() => void signOutAndRefresh()}>Sign out</button>
+            <DeleteAccount />
           </div>
         ) : (
           <div className="profile-page-content"><p className="eyebrow">ACCOUNT</p><h1 id="profile-heading">Sign in to view your profile.</h1><p className="card-description">Your profile details will appear here after you sign in.</p><Link className="workspace-link" href="/auth">Log in or sign up <span aria-hidden="true">↗</span></Link></div>

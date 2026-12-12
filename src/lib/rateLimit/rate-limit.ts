@@ -79,6 +79,11 @@ export async function checkRateLimit(action: RateLimitedAction, userId: string |
   };
 }
 
+/** Removes a user's rate-limit events (they aren't linked to the user row, so they don't cascade). */
+export async function deleteRateLimitEventsForUser(userId: string) {
+  await db.execute(sql`DELETE FROM rate_limit_events WHERE requester_key = ${getRequesterKey(userId, new Headers())}`);
+}
+
 export function rateLimitResponse(retryAfterSeconds: number, message = "Your Request Limitation Has Been Exceeded.") {
   const hours = Math.floor(retryAfterSeconds / 3600);
   const minutes = Math.max(1, Math.ceil((retryAfterSeconds % 3600) / 60));
