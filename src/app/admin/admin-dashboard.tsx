@@ -67,9 +67,6 @@ const cards: { key: keyof Metrics; label: string; detail: string }[] = [
   { key: "documents", label: "Resources", detail: "Workspace PDFs" },
   { key: "documentChunks", label: "Resource chunks", detail: "Searchable passages" },
   { key: "conversations", label: "Conversations", detail: "Saved chat threads" },
-  { key: "messages", label: "Messages", detail: "Stored chat messages" },
-  { key: "attachments", label: "Attachments", detail: "Chat PDFs and images" },
-  { key: "attachmentChunks", label: "Attachment chunks", detail: "Passages from chat PDFs" },
 ];
 
 export function AdminDashboard() {
