@@ -1,10 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { randomUUID, createHash } from "node:crypto";
 import { db } from "@/app/db/db";
 import { bulkImportBatches, bulkImportFiles } from "@/app/db/schemas/bulk-import-schema";
 import { chunks } from "@/app/db/schemas/chunk-schema";
 import { documents } from "@/app/db/schemas/document-schema";
-import { downloadDrivePdf, listDrivePdfs } from "@/lib/bulkUpload/google-drive";
+import { downloadDrivePdf, listDriveFolderPage } from "@/lib/bulkUpload/google-drive";
+import { describeWalkLimits, walkDriveFolder, type FoundPdf } from "@/lib/bulkUpload/drive-walk";
 import { processorFetch } from "@/lib/processor/client";
 import { runPdfProcessor } from "@/lib/processor/extraction";
 import type { ExtractionMethod } from "@/lib/processor/extraction-methods";
@@ -14,8 +15,9 @@ const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 2_000;
 const EMBEDDING_BATCH_SIZE = 64;
 const DB_INSERT_BATCH_SIZE = 50;
+// Folder scan limits: the imported folder plus up to 5 levels of subfolders, at most 500 PDFs.
+const DRIVE_SCAN_LIMITS = { maxDepth: 5, maxFiles: 500 };
 
-type WorkflowFile = { id: string; name: string; mimeType: string };
 type ExtractedChunk = { content: string; chunk_index?: number; page_numbers?: number[]; headings?: string[] };
 
 export async function processBulkDriveImport(batchId: string, retryFailedOnly = false) {
@@ -24,12 +26,15 @@ export async function processBulkDriveImport(batchId: string, retryFailedOnly = 
 
   try {
     if (!retryFailedOnly) {
-      let pageToken: string | undefined;
-      do {
-        const page = await readDrivePage(batchId, pageToken);
-        await saveDrivePage(batchId, page.files);
-        pageToken = page.nextPageToken;
-      } while (pageToken);
+      // Walk the folder and its subfolders; each folder page and each save is a durable step.
+      const folderId = await getBatchFolderId(batchId);
+      const scan = await walkDriveFolder({
+        rootFolderId: folderId,
+        listFolderPage: (id, pageToken) => readDriveFolderPage(id, pageToken),
+        savePdfs: (pdfs) => saveDrivePdfs(batchId, pdfs),
+        limits: DRIVE_SCAN_LIMITS,
+      });
+      await setScanNote(batchId, describeWalkLimits(scan, DRIVE_SCAN_LIMITS));
       await refreshBatchCounts(batchId);
     }
 
@@ -55,22 +60,41 @@ export async function processBulkDriveImport(batchId: string, retryFailedOnly = 
   }
 }
 
-async function readDrivePage(batchId: string, pageToken?: string) {
+async function getBatchFolderId(batchId: string) {
   "use step";
   const [batch] = await db.select({ folderId: bulkImportBatches.folderId })
     .from(bulkImportBatches).where(eq(bulkImportBatches.id, batchId)).limit(1);
   if (!batch) throw new Error("Import batch was not found.");
-  return listDrivePdfs(batch.folderId, pageToken);
+  return batch.folderId;
 }
 
-async function saveDrivePage(batchId: string, files: WorkflowFile[]) {
+async function readDriveFolderPage(folderId: string, pageToken?: string) {
   "use step";
-  const uniqueFiles = files.filter((file) => file.mimeType === "application/pdf");
-  if (uniqueFiles.length) {
-    await db.insert(bulkImportFiles).values(uniqueFiles.map((file) => ({
+  return listDriveFolderPage(folderId, pageToken);
+}
+
+/**
+ * Saves found PDFs and returns the total PDFs stored for the batch. A retry after a partial
+ * failure skips rows already stored and still returns the same total, so the walk's 500-PDF
+ * count always matches the database. Also updates the dashboard's "PDFs found" count.
+ */
+async function saveDrivePdfs(batchId: string, files: FoundPdf[]) {
+  "use step";
+  const pdfs = files.filter((file) => file.mimeType === "application/pdf");
+  if (pdfs.length) {
+    await db.insert(bulkImportFiles).values(pdfs.map((file) => ({
       id: randomUUID(), batchId, driveFileId: file.id, filename: file.name, mimeType: file.mimeType,
+      folderPath: file.folderPath || null,
     }))).onConflictDoNothing({ target: [bulkImportFiles.batchId, bulkImportFiles.driveFileId] });
   }
+  const [{ total }] = await db.select({ total: count() }).from(bulkImportFiles).where(eq(bulkImportFiles.batchId, batchId));
+  await db.update(bulkImportBatches).set({ totalFiles: total, updatedAt: new Date() }).where(eq(bulkImportBatches.id, batchId));
+  return total;
+}
+
+async function setScanNote(batchId: string, note: string | null) {
+  "use step";
+  await db.update(bulkImportBatches).set({ scanNote: note, updatedAt: new Date() }).where(eq(bulkImportBatches.id, batchId));
 }
 
 async function nextFiles(batchId: string, limit: number) {

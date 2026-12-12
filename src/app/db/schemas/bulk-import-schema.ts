@@ -13,6 +13,8 @@ export const bulkImportBatches = pgTable("bulk_import_batches", {
   failedFiles: integer("failed_files").notNull().default(0),
   skippedFiles: integer("skipped_files").notNull().default(0),
   workflowRunId: text("workflow_run_id"),
+  // Set when the folder scan hit a limit (depth or file count), shown in the admin dashboard.
+  scanNote: text("scan_note"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => [
@@ -26,6 +28,8 @@ export const bulkImportFiles = pgTable("bulk_import_files", {
   driveFileId: text("drive_file_id").notNull(),
   filename: text("filename").notNull(),
   mimeType: text("mime_type").notNull(),
+  // Subfolder path below the imported folder, e.g. "1000L/1stSEM"; empty for files at its root.
+  folderPath: text("folder_path"),
   status: text("status").notNull().default("pending"),
   documentId: text("document_id").references(() => documents.id, { onDelete: "set null" }),
   attemptCount: integer("attempt_count").notNull().default(0),
