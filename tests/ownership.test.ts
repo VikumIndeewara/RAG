@@ -14,7 +14,7 @@
  */
 import "dotenv/config";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, describe, it, mock } from "node:test";
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL;
@@ -107,6 +107,10 @@ describeWithDb("ownership: user A can't reach user B's data", () => {
     // Deleting the users cascades to their documents, chunks, conversations and attachments.
     await db.delete(schema.user).where(inArray(schema.user.id, [A, B]));
     await db.delete(schema.documents).where(eq(schema.documents.id, ids.docShared));
+    // Rate-limit events aren't linked to users, so remove this run's explicitly
+    // (keys are "user:" + sha256(userId), as in src/lib/rateLimit/rate-limit.ts).
+    const requesterKeys = [A, B].map((userId) => `user:${createHash("sha256").update(userId).digest("hex")}`);
+    await db.delete(schema.rateLimitEvents).where(inArray(schema.rateLimitEvents.requesterKey, requesterKeys));
   });
 
   const asUser = (userId: string | null) => { signedInUserId = userId; };
