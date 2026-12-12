@@ -56,10 +56,9 @@ function useAdminList<T>(url: string, key: string) {
       }
       // A broken success body must surface as an error, not an empty list.
       const payload = await response.json() as Record<string, unknown>;
-      if (active) {
-        setItems((payload[key] as T[]) ?? []);
-        setError("");
-      }
+      // Don't clear errors here: a deletion may have failed while this was loading.
+      // refresh() and retry() clear stale list errors before each new request.
+      if (active) setItems((payload[key] as T[]) ?? []);
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "Could not load the list.");
     }).finally(() => {
