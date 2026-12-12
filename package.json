@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --test src/app/api/upload/upload-validation.test.mjs src/lib/processor/extraction.test.mjs src/lib/observability/scrub-event.test.mjs src/lib/bulkUpload/drive-walk.test.mjs",
+    "test": "node --experimental-strip-types --test src/app/api/upload/upload-validation.test.mjs src/lib/processor/extraction.test.mjs src/lib/observability/scrub-event.test.mjs src/lib/bulkUpload/drive-walk.test.mjs src/lib/bulkUpload/private-key.test.mjs",
     "test:ownership": "node --import tsx --experimental-test-module-mocks --test tests/ownership.test.ts",
     "eval:rag": "tsx scripts/rag-eval.mts",
     "lint": "eslint",
