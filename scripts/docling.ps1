@@ -41,6 +41,28 @@ function Get-Health([string]$url) {
   }
 }
 
+# Checks the public tunnel URL. A brand-new trycloudflare.com name often isn't resolvable for
+# the first moments, and Windows and home routers then cache that "not found" answer for
+# minutes. So resolve it through Cloudflare's public DNS (1.1.1.1) directly, then pin curl.exe
+# (built into Windows 10+) to that address. This only affects this local check: the app's
+# servers use their own DNS.
+function Test-TunnelUrl([string]$url) {
+  $hostName = ([uri]$url).Host
+  try {
+    $ip = (Resolve-DnsName -Name $hostName -Type A -Server 1.1.1.1 -DnsOnly -ErrorAction Stop |
+      Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress
+  } catch { $ip = $null }
+  if (-not $ip) {
+    if ($env:DOCLING_DEBUG) { Write-Host "  $hostName doesn't resolve yet" -ForegroundColor DarkYellow }
+    return $null
+  }
+  $body = & curl.exe -s -m 15 --resolve "${hostName}:443:$ip" "$url/" 2>$null
+  try { return $body | ConvertFrom-Json } catch {
+    if ($env:DOCLING_DEBUG) { Write-Host "  $url answered unexpectedly: $body" -ForegroundColor DarkYellow }
+    return $null
+  }
+}
+
 function Get-ContainerState {
   $state = docker ps -a --filter "name=^$ContainerName$" --format "{{.State}}" 2>$null
   if ($LASTEXITCODE -ne 0) { throw "Docker isn't running. Start Docker Desktop and try again." }
@@ -53,7 +75,9 @@ function Get-Tunnel {
   if (-not (Test-Path $stateFile)) { return $null }
   $saved = Get-Content $stateFile -Raw | ConvertFrom-Json
   $process = Get-Process -Id $saved.pid -ErrorAction SilentlyContinue
-  if ($process -and $process.StartTime.ToString("o") -eq $saved.started -and $process.Path -eq $saved.path) { return $saved }
+  # Start time is stored as UTC ticks: a number survives the JSON round trip in every PowerShell
+  # version (PowerShell 7 turns ISO date strings back into DateTime, breaking a string compare).
+  if ($process -and [long]$process.StartTime.ToUniversalTime().Ticks -eq [long]$saved.startedTicks -and $process.Path -eq $saved.path) { return $saved }
   Remove-Item $stateFile -ErrorAction SilentlyContinue
   return $null
 }
@@ -126,8 +150,8 @@ switch ($Action) {
         }
       }
       if (-not $url) { Stop-Process -Id $process.Id -ErrorAction SilentlyContinue; throw "The tunnel didn't start. See $logFile" }
-      $started = (Get-Process -Id $process.Id).StartTime.ToString("o")
-      $tunnel = [pscustomobject]@{ pid = $process.Id; started = $started; path = $cloudflared; target = $localUrl; url = $url }
+      $startedTicks = [long](Get-Process -Id $process.Id).StartTime.ToUniversalTime().Ticks
+      $tunnel = [pscustomobject]@{ pid = $process.Id; startedTicks = $startedTicks; path = $cloudflared; target = $localUrl; url = $url }
       $tunnel | ConvertTo-Json | Set-Content -Path $stateFile -Encoding utf8
     } else {
       Write-Host "Reusing the tunnel that is already open."
@@ -142,13 +166,9 @@ switch ($Action) {
     }
     Start-Sleep -Seconds 5
     $remote = $null
-    for ($i = 0; $i -lt 10 -and -not $remote; $i++) {
-      $remote = Get-Health $tunnel.url
-      if (-not $remote) {
-        # Drop any cached "not found" answer before retrying.
-        try { Clear-DnsClientCache } catch { }
-        Start-Sleep -Seconds 4
-      }
+    for ($i = 0; $i -lt 15 -and -not $remote; $i++) {
+      $remote = Test-TunnelUrl $tunnel.url
+      if (-not $remote) { Start-Sleep -Seconds 4 }
     }
     try { Set-Clipboard -Value $tunnel.url; $copied = " (copied to the clipboard)" } catch { $copied = "" }
     Write-Host ""
@@ -169,7 +189,9 @@ switch ($Action) {
     Write-Host ("Local server {0}: {1}" -f $localUrl, $(if ($health) { "online, extractor=$($health.extractor)" } else { "not answering" }))
     $tunnel = Get-Tunnel
     if ($tunnel) {
-      $remote = Get-Health $tunnel.url
+      # A few quick retries: free quick tunnels occasionally drop a single request.
+      $remote = $null
+      for ($i = 0; $i -lt 3 -and -not $remote; $i++) { $remote = Test-TunnelUrl $tunnel.url; if (-not $remote) { Start-Sleep -Seconds 3 } }
       Write-Host ("Tunnel {0}: {1}" -f $tunnel.url, $(if ($remote) { "online" } else { "not answering" }))
     } else {
       Write-Host "Tunnel: not running"

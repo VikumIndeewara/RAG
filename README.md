@@ -109,6 +109,12 @@ GitHub or Google OAuth keys.
 > scripts such as `scripts/reembed-chunks.mts` send that text to the
 > embedding API. If real data shouldn't be used, create a **schema-only**
 > branch in Neon (tables, no rows) or use anonymised data.
+>
+> On a schema-only branch, **skip step 2** below. The tables already exist,
+> but the migration history (`drizzle.__drizzle_migrations`) is empty, so
+> `npm run db:migrate` would try to create them again and fail. Apply later
+> migrations by running their `migration.sql` files on that branch, or use a
+> normal branch for migration work.
 
 ### 2. Create the database tables
 
