@@ -112,9 +112,21 @@ GitHub or Google OAuth keys.
 >
 > On a schema-only branch, **skip step 2** below. The tables already exist,
 > but the migration history (`drizzle.__drizzle_migrations`) is empty, so
-> `npm run db:migrate` would try to create them again and fail. Apply later
-> migrations by running their `migration.sql` files on that branch, or use a
-> normal branch for migration work.
+> `npm run db:migrate` would try to create them again and fail.
+>
+> The branch has production's schema **as of when you created it**. If this
+> checkout has newer migrations, apply them first, or parts of the app fail
+> (for example, search fails without the rate-limit function):
+>
+> 1. On **production**, list the applied migrations:
+>    `SELECT name FROM drizzle.__drizzle_migrations ORDER BY id;`
+>    (Neon console → SQL Editor).
+> 2. Compare that list with the folders in `src/db/migrations/`. Folder
+>    names start with a timestamp, so they sort in order.
+> 3. On the schema-only branch, run each missing folder's `migration.sql`
+>    in that order, also in the SQL Editor.
+>
+> For ongoing migration work, a normal branch is simpler.
 
 ### 2. Create the database tables
 
