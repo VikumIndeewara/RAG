@@ -16,6 +16,39 @@ type Metrics = {
   attachmentChunks: number;
 };
 
+type Storage = { usedBytes: number; limitBytes: number; fileBytes: number };
+
+// At this share of the allowance, plan the move of stored files to object storage.
+const STORAGE_WARNING_SHARE = 0.7;
+const STORAGE_CRITICAL_SHARE = 0.9;
+
+function formatBytes(bytes: number) {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(bytes >= 100 * 1024 ** 2 ? 0 : 1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function StorageMeter({ storage }: { storage: Storage }) {
+  const share = storage.limitBytes > 0 ? storage.usedBytes / storage.limitBytes : 0;
+  const level = share >= STORAGE_CRITICAL_SHARE ? "critical" : share >= STORAGE_WARNING_SHARE ? "warning" : "ok";
+  const percent = Math.min(100, share * 100);
+  return <section className={`admin-storage admin-storage-${level}`} aria-labelledby="storage-title">
+    <div className="admin-storage-heading">
+      <p id="storage-title">Database storage</p>
+      <strong>{formatBytes(storage.usedBytes)} <span>of {formatBytes(storage.limitBytes)} · {percent < 1 ? "<1" : Math.round(percent)}%</span></strong>
+    </div>
+    <div className="admin-storage-track" role="meter" aria-labelledby="storage-title" aria-valuemin={0} aria-valuemax={storage.limitBytes} aria-valuenow={storage.usedBytes} aria-valuetext={`${formatBytes(storage.usedBytes)} of ${formatBytes(storage.limitBytes)}`}>
+      <i style={{ width: `${Math.max(percent, 0.5)}%` }} />
+    </div>
+    <p className="admin-storage-note">
+      Stored PDFs and images take {formatBytes(storage.fileBytes)}.{" "}
+      {level === "ok" ? `Plenty of room. At ${STORAGE_WARNING_SHARE * 100}%, plan to move stored files to object storage.`
+        : level === "warning" ? "Storage is filling up. Plan to move stored files to object storage soon."
+          : "Storage is nearly full. New uploads may fail once the limit is reached; move stored files to object storage now."}
+    </p>
+  </section>;
+}
+
 type ImportBatch = {
   id: string;
   folderName: string;
@@ -41,6 +74,7 @@ const cards: { key: keyof Metrics; label: string; detail: string }[] = [
 export function AdminDashboard() {
   const router = useRouter();
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [storage, setStorage] = useState<Storage | null>(null);
   const [updatedAt, setUpdatedAt] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -64,7 +98,7 @@ export function AdminDashboard() {
 
   const fetchOverview = useCallback(async () => {
       const response = await fetch("/api/admin/overview", { cache: "no-store" });
-      const payload = await response.json() as { metrics?: Metrics; generatedAt?: string; error?: string };
+      const payload = await response.json() as { metrics?: Metrics; storage?: Storage; generatedAt?: string; error?: string };
       if (response.status === 401) {
         router.replace("/admin/login");
         throw new Error("Admin sign-in is required.");
@@ -79,6 +113,7 @@ export function AdminDashboard() {
     try {
       const payload = await fetchOverview();
       setMetrics(payload.metrics!);
+      setStorage(payload.storage ?? null);
       setUpdatedAt(payload.generatedAt || "");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load dashboard data.");
@@ -92,6 +127,7 @@ export function AdminDashboard() {
     fetchOverview().then((payload) => {
       if (!active) return;
       setMetrics(payload.metrics!);
+      setStorage(payload.storage ?? null);
       setUpdatedAt(payload.generatedAt || "");
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "Could not load dashboard data.");
@@ -164,6 +200,7 @@ export function AdminDashboard() {
       {loading && !metrics ? <div className="admin-loading" role="status">Loading dashboard data…</div> : <div className="admin-metric-grid">
         {cards.map((card) => <article className="admin-metric-card" key={card.key}><p>{card.label}</p><strong>{metrics?.[card.key].toLocaleString() ?? "—"}</strong><span>{card.detail}</span></article>)}
       </div>}
+      {storage && <StorageMeter storage={storage} />}
       {updatedAt && <p className="admin-updated">Updated {new Date(updatedAt).toLocaleString()}</p>}
       <ExtractionSettings />
       <section className="admin-import-section" aria-labelledby="bulk-import-title">
