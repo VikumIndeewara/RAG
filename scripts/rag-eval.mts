@@ -28,9 +28,20 @@ type NegativeResult = { id: string; question: string; rejected: boolean; topDocu
 
 const args = process.argv.slice(2);
 const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
-const minHit5 = flag("--min-hit5") ? Number(flag("--min-hit5")) : null;
+/** A number in [0, 1] if the flag is present; exits on a missing or invalid value. */
+function fractionFlag(name: string): number | undefined {
+  if (!args.includes(name)) return undefined;
+  const raw = flag(name);
+  const value = raw === undefined || raw.startsWith("--") ? NaN : Number(raw);
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    console.error(`${name} needs a number between 0 and 1, e.g. ${name} 0.8`);
+    process.exit(2);
+  }
+  return value;
+}
+const minHit5 = fractionFlag("--min-hit5") ?? null;
+const threshold = fractionFlag("--threshold");
 const jsonOut = flag("--json");
-const threshold = flag("--threshold") ? Number(flag("--threshold")) : undefined;
 const RESULT_LIMIT = 15;
 
 const { cases } = JSON.parse(readFileSync("evals/rag-cases.json", "utf8")) as { cases: EvalCase[] };
@@ -45,6 +56,7 @@ for (const row of ownerRows) ownersByTitle.set(row.title, (ownersByTitle.get(row
 
 const results: CaseResult[] = [];
 const negatives: NegativeResult[] = [];
+const skipped: string[] = [];
 // Off-topic questions are asked as every document owner, so personal documents count too.
 const allOwners = [...new Set(ownerRows.map((row) => row.user_id ?? "rag-eval-anonymous"))];
 for (const evalCase of cases) {
@@ -64,6 +76,7 @@ for (const evalCase of cases) {
   const owners = expectedDocuments.flatMap((title) => [...(ownersByTitle.get(title) ?? [])]);
   if (!owners.length) {
     console.warn(`! ${evalCase.id}: none of ${expectedDocuments.join(", ")} is indexed in this database; skipped`);
+    skipped.push(evalCase.id);
     continue;
   }
   const userId = owners.find((owner) => owner !== null) ?? "rag-eval-anonymous";
@@ -111,6 +124,12 @@ if (expectedScores.length && offTopicScores.length) {
 }
 
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify({ ranAt: new Date().toISOString(), summary, results, offTopic: negatives }, null, 2));
+// A gated run must cover the whole set; skipped cases would inflate the score.
+if (minHit5 !== null && skipped.length) {
+  console.error(`
+${skipped.length} case(s) couldn't run because their documents aren't indexed here: ${skipped.join(", ")}`);
+  process.exitCode = 1;
+}
 if (minHit5 !== null && summary.hitAt5 < minHit5) {
   console.error(`\nhit@5 ${pct(summary.hitAt5)} is below the required ${pct(minHit5)}`);
   process.exitCode = 1;
