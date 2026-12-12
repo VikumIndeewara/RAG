@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
 import type { RetrievedChunk } from "@/lib/retrieval/search";
@@ -34,6 +34,19 @@ export default function ResourceSearchPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null);
+  // Same breakpoint as the chat: below it the source preview is a full-screen sheet.
+  const [isMobileLayout, setIsMobileLayout] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 768px)");
+    const update = () => setIsMobileLayout(query.matches);
+    update();
+    query.addEventListener("change", update);
+    // Focus the search box on desktop only; on touch devices it would pop the keyboard over the page.
+    if (!window.matchMedia("(pointer: coarse)").matches) inputRef.current?.focus();
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,6 +56,9 @@ export default function ResourceSearchPage() {
     setError("");
     setSubmittedQuery(value);
     setPage(1);
+    setPreviewSource(null);
+    // Hide the on-screen keyboard so the results are visible.
+    if (window.matchMedia("(pointer: coarse)").matches) inputRef.current?.blur();
     try {
       const response = await fetch("/api/resources/search", {
         method: "POST",
@@ -76,7 +92,7 @@ export default function ResourceSearchPage() {
       <div className="resource-search-header-actions"><ThemeToggle /><Link className="resource-back-link" href="/">Back to chat</Link></div>
     </header>
 
-    <div className="resource-search-main">
+    <div className="resource-search-main" inert={(isMobileLayout && Boolean(previewSource)) || undefined}>
       <div className="resource-search-intro">
         <p className="resource-search-eyebrow">YOUR KNOWLEDGE, AT YOUR FINGERTIPS</p>
         <h1>Search your <em>resources</em></h1>
@@ -85,7 +101,7 @@ export default function ResourceSearchPage() {
 
       <form className="resource-search-form" onSubmit={search}>
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 4.5 4.5" /></svg>
-        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search your resources" placeholder="Search a topic, concept, or phrase..." maxLength={2000} />
+        <input ref={inputRef} type="search" enterKeyHint="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search your resources" placeholder="Search a topic, concept, or phrase..." maxLength={2000} />
         <button type="submit" disabled={loading || !query.trim()}>{loading ? "Searching…" : "Search"}</button>
       </form>
 
@@ -99,7 +115,6 @@ export default function ResourceSearchPage() {
             <p className="resource-result-snippet">{snippetFor(result.text, submittedQuery)}</p>
             {result.source.headingPath.length > 0 && <p className="resource-result-heading-path">{result.source.headingPath.join(" / ")}</p>}
             <div className="resource-result-source"><SourceLink source={result.source} onOpen={setPreviewSource} /></div>
-            {previewSource?.documentId === result.source.documentId && <div className="resource-inline-preview"><SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} /></div>}
           </article>)}</div>
           {pageCount > 1 && <nav className="resource-pagination" aria-label="Search result pages">
             <button type="button" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1}>← Previous</button>
@@ -109,6 +124,7 @@ export default function ResourceSearchPage() {
         </> : <div className="resource-empty-state"><span className="resource-empty-icon">⌕</span><h3>No matching passages found</h3><p>Try a broader term or a different phrase.</p></div>}
       </section> : <div className="resource-search-hint"><span>↳</span> Search uses both meaning and keyword matches, ranked by relevance.</div>}
     </div>
-    <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} />
+    {/* One preview: a side panel on desktop, a full-screen modal sheet on phones. */}
+    <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} modal={isMobileLayout} />
   </main>;
 }

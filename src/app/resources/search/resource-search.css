@@ -210,3 +210,48 @@ html[data-theme="dark"] .resource-search-header-actions .theme-toggle:hover,
 html[data-theme="dark"] .resource-search-page .source-panel-close:hover,
 html[data-theme="dark"] .resource-search-page .source-download-button:hover { border-color: #9a6417; background: #30271b; color: #f2d29e; }
 html[data-theme="dark"] .resource-search-page .source-panel-eyebrow { color: #e2bd81; }
+
+/* ==========================================================================
+   Responsive search page (same patterns as the chat)
+   ========================================================================== */
+.resource-search-form input { font-size: 15px; }
+.resource-search-form input::-webkit-search-cancel-button { cursor: pointer; }
+.resource-search-form button { font-size: 13px; }
+.resource-search-eyebrow, .resource-results-label { font-size: 11px; }
+.resource-results-heading .resource-results-label { font-size: 10px; }
+.resource-search-intro > p:last-child { font-size: 14px; }
+.resource-search-hint, .resource-search-status { font-size: 12px; }
+.resource-results-heading > span { font-size: 12px; }
+.resource-result-card h3 { font-size: 15px; }
+.resource-result-snippet { font-size: 14px; line-height: 1.7; }
+.resource-result-heading-path, .resource-result-number, .resource-match-score { font-size: 11px; }
+.resource-result-source .source-open-title { font-size: 12px; }
+.resource-result-source .source-open-meta, .resource-result-source .source-open-action { font-size: 11px; }
+.resource-empty-state h3 { font-size: 15px; }
+.resource-empty-state p, .resource-pagination { font-size: 12px; }
+.resource-search-header nav, .resource-back-link { font-size: 13px; }
+.resource-inline-preview { display: none; }
+
+@media (max-width: 768px) {
+  .resource-search-header { grid-template-columns: 1fr auto; height: 56px; padding: 0 max(14px, env(safe-area-inset-left)); }
+  .resource-search-header nav { display: none; }
+  .resource-search-main { width: min(100% - 28px, 820px); padding: 36px 0 max(32px, env(safe-area-inset-bottom)); }
+  .resource-search-form input { font-size: 16px; } /* stops iOS zooming on focus */
+  .resource-results-heading { flex-wrap: wrap; gap: 6px; }
+  .resource-results-heading h2 { max-width: 100%; font-size: 20px; overflow-wrap: anywhere; }
+  .resource-result-card { padding: 15px 15px 13px; }
+  .resource-result-source .source-open-link { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+  .resource-result-source .source-open-action { grid-column: 1; }
+  /* Source preview: full-screen sheet */
+  /* display: flex overrides an older rule that hid this panel on phones (they used an inline preview). */
+  .resource-search-page > .source-preview-panel {
+    display: flex; position: fixed; z-index: 45; inset: 0; width: 100%; height: 100dvh; grid-column: auto; grid-row: auto;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); border-left: 0; box-shadow: none;
+  }
+}
+@media (pointer: coarse) {
+  .resource-search-form input, .resource-search-form button { min-height: 44px; }
+  .resource-search-form input { font-size: 16px; }
+  .resource-pagination button, .resource-back-link { display: inline-flex; min-height: 44px; align-items: center; }
+  .resource-result-source .source-open-link, .source-panel-close { min-height: 44px; }
+}
