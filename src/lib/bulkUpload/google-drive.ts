@@ -1,6 +1,7 @@
 import "server-only";
 import { createSign } from "node:crypto";
 import { serverEnv } from "@/data/serverenv";
+import { normalizePrivateKey } from "./private-key";
 
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -27,8 +28,9 @@ function encodeBase64Url(value: string | Buffer) {
 async function getAccessToken(): Promise<string> {
   if (cachedToken && cachedToken.expiresAt > Date.now() + 60_000) return cachedToken.value;
   const email = serverEnv.GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL;
-  const privateKey = serverEnv.GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY?.replace(/\\n/g, "\n");
-  if (!email || !privateKey) throw new Error("Google Drive service account credentials are not configured.");
+  const rawKey = serverEnv.GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY;
+  if (!email || !rawKey) throw new Error("Google Drive service account credentials are not configured.");
+  const privateKey = normalizePrivateKey(rawKey);
 
   const now = Math.floor(Date.now() / 1000);
   const header = encodeBase64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
