@@ -72,7 +72,7 @@ Versions below are from `package.json`; ranges are shown as declared. Python dep
 | Input/config validation | Zod and `@t3-oss/env-nextjs` | `^4.6.7`, `^0.13.11` | Validates server environment variables. Request validation is mostly hand-written in route handlers. |
 | LLM API | Groq OpenAI-compatible Chat Completions | Fixed URL in `src/lib/ai/models.ts`; primary `openai/gpt-oss-120b` | Answer generation, query rewriting, conversation summarization. Accessed with `fetch`, not an SDK. |
 | LLM API | Gemini OpenAI-compatible endpoint | Fixed Google Generative Language URL; fallback `gemini-3.8-flash` | Automatic fallback and current image-answer path. Accessed with `fetch`. |
-| Embedding API | Gemini `gemini-embedding-001` | `EMBEDDING_PROVIDER=gemini` (default), 1,024 dimensions, re-normalized after truncation | Used by both processors for ingestion and query embeddings. `EMBEDDING_PROVIDER=openai` switches to an OpenAI-compatible endpoint (e.g. a local LM Studio model); every stored vector must come from the same model. |
+| Embedding API | Gemini `gemini-embedding-001` | `EMBEDDING_PROVIDER=gemini` (default), 1,024 dimensions, re-normalized after truncation | Used by both processors for ingestion and query embeddings. `EMBEDDING_PROVIDER=openai-compatible` switches to an OpenAI-compatible endpoint (e.g. a local LM Studio model); every stored vector must come from the same model. |
 | Markdown | `react-markdown`, `remark-gfm` | `^10.1.0`, `^4.0.1` | Assistant response rendering and GitHub-flavored Markdown. |
 | Math rendering | `remark-math`, `rehype-katex`, KaTeX | `^6.0.1`, `^7.0.1`, `^0.19.1` | Markdown math parsing and KaTeX rendering. Delimiters `\(...\)` and `\[...\]` are normalized in `markdown-content.tsx`. |
 | Browser/API transport | Fetch, `XMLHttpRequest`, `FormData` | Browser built-ins | JSON APIs, multipart uploads, and progress reporting for the workspace upload screen. |
@@ -86,7 +86,7 @@ Versions below are from `package.json`; ranges are shown as declared. Python dep
 
 ### Provider/model details
 
-- The active embedding implementation is `embeddings.py`, identical in both processors (CI checks that the lite copy matches). `EMBEDDING_PROVIDER` selects `gemini` (default; `GEMINI_API_KEY` or `GOOGLE_API_KEY`, model `EMBEDDING_MODEL` defaulting to `gemini-embedding-001`, 1,024-dimension output re-normalized because Gemini only normalizes full 3,072-dimension vectors) or `openai` (an OpenAI-compatible endpoint at `EMBEDDING_BASE_URL`, default local LM Studio at port 1235 with model `text-embedding-qwen3-embedding-0.6b`; the `lm-studio` key string is a local placeholder, not a credential).
+- The active embedding implementation is `embeddings.py`, identical in both processors (CI checks that the lite copy matches). `EMBEDDING_PROVIDER` selects `gemini` (default; `GEMINI_API_KEY` or `GOOGLE_API_KEY`, model `EMBEDDING_MODEL` defaulting to `gemini-embedding-001`, 1,024-dimension output re-normalized because Gemini only normalizes full 3,072-dimension vectors; each request is tried up to 4 times on a timeout, 429 or 5xx) or `openai-compatible` (an OpenAI-compatible endpoint at `EMBEDDING_BASE_URL`, default local LM Studio at port 1235 with model `text-embedding-qwen3-embedding-0.6b`; the `lm-studio` key string is a local placeholder, not a credential).
 - `src/services/pdf-processor/embeddings101.py` is a fully commented earlier implementation and is inactive.
 - LLM calls use OpenAI-compatible request/response shapes. The provider URLs and model IDs (`openai/gpt-oss-120b` on Groq, `gemini-3.8-flash` fallback) are hard-coded in `src/lib/ai/models.ts`.
 
@@ -815,7 +815,13 @@ sequenceDiagram
 
 ### C. Embedding generation
 
-PDF ingestion sends a batch of texts directly to `create_embeddings` in Python. Query embedding travels through Next's `embedText()` to `POST {PDF_PROCESSOR_URL}/embed` (always the pypdf processor, so queries don't depend on the Docling PC being online), and Python embeds a one-item list with the same model. The Drive import uses `/extract-pdf` (chunks without vectors) and then `/embed-batch`, so extraction and embedding are separate retryable steps. Ingestion batches 64 strings; Gemini requests set `output_dimensionality=1024` and the vectors are re-normalized. Count and 1,024 dimensions are verified in Python and again in TypeScript. Next's query-embedding call times out at 60 seconds. Embedding calls in the request path don't retry; the Drive import retries transient failures up to 3 times per file.
+PDF ingestion sends a batch of texts directly to `create_embeddings` in Python. Query embedding travels through Next's `embedText()` to `POST {PDF_PROCESSOR_URL}/embed` (always the pypdf processor, so queries don't depend on the Docling PC being online), and Python embeds a one-item list with the same model. The Drive import calls `/extract-pdf` (chunks without vectors) and then `/embed-batch`, both inside the same per-file step. Ingestion batches 64 strings; Gemini requests set `output_dimensionality=1024` and the vectors are re-normalized. Count and 1,024 dimensions are verified in Python and again in TypeScript.
+
+Retry boundaries:
+
+- **Inside the processor:** with `EMBEDDING_PROVIDER=gemini`, each Gemini embedding request is tried up to 4 times on a timeout, a 429 or a 5xx response. This applies to query embeddings (`/embed`) and ingestion (`/process-pdf`, `/embed-batch`).
+- **In Next.js:** the query-embedding call times out at 60 seconds and isn't retried.
+- **Drive import:** each file gets up to 3 attempts in total for transient failures. An attempt covers the whole file (download, extraction, embedding and database writes), so a failed embedding also repeats the download and extraction.
 
 ```mermaid
 sequenceDiagram
@@ -1012,7 +1018,7 @@ Drive access uses a service account: `getAccessToken()` signs an RS256 JWT with 
 The workflow has two phases:
 
 1. **Scan.** `walkDriveFolder()` walks the folder tree breadth-first. Each folder page is one Drive query returning its PDFs and subfolders (`'<id>' in parents and trashed = false and (pdf or folder)`), run as a durable step. Found PDFs are saved to `bulk_import_files` with their `folder_path`, and `total_files` updates as the scan runs. Limits: the shared folder plus up to **5 levels** of subfolders, and at most **500 PDFs** per import. Shortcuts aren't matched, so they're skipped; a folder reached twice is visited once; a PDF listed twice counts once. The save step returns the total stored for the batch, so a retried step can't push past the limit. If a limit was hit, `scan_note` records it.
-2. **Process.** Pending files are processed 3 at a time. For each: skip it if a document with that `drive_file_id` is already indexed; otherwise download it (120 s timeout, 20 MB limit, `%PDF-` check), extract with `/extract-pdf` (Docling if preferred and online, else pypdf), embed with `/embed-batch`, write the shared document (`user_id = NULL`, `status = processing`), replace its chunks in batches of 50, then mark it `indexed`. Transient failures retry up to 3 times with backoff; others mark the file `failed` with its error. Finally the batch becomes `completed`, `completed_with_errors` or `failed`, and `active` is cleared.
+2. **Process.** Pending files are processed 3 at a time. For each: skip it if a document with that `drive_file_id` is already indexed; otherwise download it (120 s timeout, 20 MB limit, `%PDF-` check), extract with `/extract-pdf` (Docling if preferred and online, else pypdf), embed with `/embed-batch`, write the shared document (`user_id = NULL`, `status = processing`), replace its chunks in batches of 50, then mark it `indexed`. A transient failure repeats the whole file (up to 3 attempts in total, with backoff); other failures mark the file `failed` with its error. Finally the batch becomes `completed`, `completed_with_errors` or `failed`, and `active` is cleared.
 
 `POST /api/admin/imports/{batchId}/retry` resets a finished batch's failed files to `pending` and restarts the workflow in retry-only mode, skipping the scan.
 
@@ -1132,7 +1138,7 @@ Workspace passages are formatted with citation IDs `[S1]...`, document title, fi
 
 ### Local vs cloud embedding behavior
 
-Both processors branch on `EMBEDDING_PROVIDER`: `gemini` (default, cloud) or `openai` (any OpenAI-compatible endpoint, such as a local LM Studio model). Embeddings are always 1,024 dimensions to match the DB schema. Every stored vector must come from the same model, so local development, both processors and production must use the same provider and model. Switching models means re-embedding everything; `scripts/reembed-chunks.mts` does that for existing chunks.
+Both processors branch on `EMBEDDING_PROVIDER`: `gemini` (default, cloud) or `openai-compatible` (any OpenAI-compatible endpoint, such as a local LM Studio model). Embeddings are always 1,024 dimensions to match the DB schema. Every stored vector must come from the same model, so local development, both processors and production must use the same provider and model. Switching models means re-embedding everything; `scripts/reembed-chunks.mts` does that for existing chunks.
 
 ### Retrieval evaluation
 
@@ -1211,7 +1217,7 @@ No shared query cache or frontend data-fetching library is used. There is no cli
 - **Admin access:** credentials only in environment variables, compared in constant time; 8-hour signed cookie (httpOnly, sameSite strict, secure in production); sign-in attempts rate-limited per IP.
 - **Processor access:** `X-Processor-Token` on every processor endpoint except the health check, compared in constant time; `https://` processor URLs required in production.
 - **Account deletion:** users can delete their account and all owned data; the admin can delete any user or document.
-- **Error reporting privacy:** Sentry turns off every data category (user info, cookies, headers, bodies, query strings, local variables, AI inputs and outputs), and `scrubEvent` strips anything left, including breadcrumbs, before sending. Users' notes, questions and PDFs never reach Sentry.
+- **Error reporting privacy:** Sentry turns off every data-collection category (user info, cookies, headers, bodies, query strings, local variables, AI inputs and outputs). Before sending, `scrubEvent` removes user details, cookies, headers, request bodies, query strings, environment data, breadcrumbs and stack-frame variables. It does **not** remove exception messages: `reportError()` and `global-error.tsx` send the error object as is. So user content stays out of Sentry only as long as callers follow the rule in `src/lib/observability/report-error.ts`: never put question text, document contents or credentials in error messages or context.
 - **Drive access:** the service account has a read-only Drive scope and can only see folders explicitly shared with it.
 - Conversation get/delete and attachment selection/deletion are owner-scoped. Chat attachment retrieval joins attachment ownership and chunk ownership.
 - Main PDF size/type and chat attachment type/size checks are server-side, with PDF signature validation in Python/chat route and image signature validation for chat images.
