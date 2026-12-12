@@ -73,7 +73,7 @@ Versions below are from `package.json`; ranges are shown as declared. Python dep
 - The active embedding implementation is `src/services/pdf-processor/embeddings.py`. It reads `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `OPENAI_API_KEY`, and `EMBEDDING_MODEL`; requests 1,024 dimensions for all vectors and only sends a `dimensions` request option when the model name is exactly `text-embedding-3-small`.
 - The default embedding endpoint is local LM Studio-compatible at port 1235; the fallback API key string `lm-studio` is a local compatibility placeholder, not a checked-in credential.
 - `src/services/pdf-processor/embeddings101.py` contains a fully commented earlier provider-selection implementation. It is inactive. Its `EMBEDDING_PROVIDER` switch should not be mistaken for current functionality.
-- LLM calls use OpenAI-compatible request/response shapes. `AI_BASE_URL`, `AI_MODEL`, and `AI_MODELS` are declared in the server environment schema but are not used by the active LLM configuration. The provider URLs and model IDs are hard-coded in `src/lib/ai/models.ts`.
+- LLM calls use OpenAI-compatible request/response shapes. The provider URLs and model IDs are hard-coded in `src/lib/ai/models.ts`.
 
 ## 3. System architecture
 
@@ -766,7 +766,7 @@ sequenceDiagram
   Chat-->>Chat: GroundedAnswer(answer, actual model, workspace citations)
 ```
 
-The abstraction is partial rather than pluggable: provider configuration is a small `groq | gemini` branch with fixed URLs and fixed model IDs, not a generic provider registry. Gemini's key lookup is `GEMINI_API_KEY ?? AI_API_KEY`; Groq requires `GROQ_API_KEY`.
+The abstraction is partial rather than pluggable: provider configuration is a small `groq | gemini` branch with fixed URLs and fixed model IDs, not a generic provider registry. Gemini requires `GEMINI_API_KEY`; Groq requires `GROQ_API_KEY`.
 
 ### H. Resource preview and file delivery
 
@@ -969,21 +969,19 @@ Potential bottlenecks: Docling CPU/memory use occurs synchronously inside reques
 
 | Variable | Used for / status |
 |---|---|
-| `DATABASE_URL` | Required by `serverEnv`; Drizzle/Neon PostgreSQL connection. |
+| `DATABASE_URL` | Required; Drizzle/Neon PostgreSQL connection. |
 | `BETTER_AUTH_SECRET` | Required, minimum 32 chars; Better Auth signing/encryption secret. |
-| `BETTER_AUTH_URL` | Optional Better Auth base URL. |
+| `BETTER_AUTH_URL` | The app's public URL in production. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Enable Google OAuth when both are set. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Enable GitHub OAuth when both are set. |
-| `PDF_PROCESSOR_URL` | Next server to Python FastAPI URL; not declared in `serverEnv`, read directly from `process.env`; defaults to localhost:8000. |
-| `GROQ_API_KEY` | Required for primary Groq answer and Groq memory calls. |
-| `GEMINI_API_KEY` | Gemini fallback/image calls. |
-| `AI_API_KEY` | Legacy/backward-compatible fallback when `GEMINI_API_KEY` is unset. |
-| `EMBEDDING_BASE_URL` | Python OpenAI-compatible embedding endpoint. |
-| `EMBEDDING_MODEL` | Python embedding model ID; also declared in Next server env but active usage is Python. |
-| `EMBEDDING_API_KEY` | Python embedding endpoint credential. |
-| `OPENAI_API_KEY` | Python embedding credential fallback when `EMBEDDING_API_KEY` is absent; used if configured OpenAI endpoint. |
-| `AI_BASE_URL`, `AI_MODEL`, `AI_MODELS`, `BASE_URL` | Declared in `src/data/serverenv.ts` but no active references were found outside the schema. |
-| `EMBEDDING_PROVIDER` | Appears only in commented `embeddings101.py` and an error-message check; not an active provider switch. |
+| `PDF_PROCESSOR_URL` | The always-on pypdf processor; `https://` required in production, defaults to `http://localhost:8000` in development. The optional Docling processor URL is stored in `app_settings` and set from the admin dashboard. |
+| `PDF_PROCESSOR_TOKEN` | Shared secret sent as `X-Processor-Token`; required (32+ chars) in production. |
+| `GROQ_API_KEY` | Required for the primary Groq answer and Groq memory/rewrite calls. |
+| `GEMINI_API_KEY` | Gemini fallback chat model. |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Enable the admin dashboard when both are set. |
+| `GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY` | Google Drive bulk import. |
+| `RATE_LIMIT_*` | Optional limits for search, chat, uploads (`RATE_LIMIT_UPLOAD_LOGIN`) and admin sign-in (`RATE_LIMIT_ADMIN_LOGIN`); see `.env.example`. |
+| `GEMINI_API_KEY`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` (processors) | Read by the Python processors for embeddings; not part of the Next.js environment. |
 
 Python-specific values are read with `os.getenv` and are not validated by the Next.js `serverEnv` schema. Python version and deployment runtime are not declared.
 

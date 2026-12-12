@@ -9,7 +9,5 @@ that no relevant material was found.
 
 Generation uses Groq GPT-OSS 120B first and retries the same grounded request
 with Gemini 3.8 Flash if Groq fails or returns no answer. Configure
-`GROQ_API_KEY` and `GEMINI_API_KEY` in the server environment. For backward
-compatibility with the existing Google configuration, `AI_API_KEY` is used for
-Gemini when `GEMINI_API_KEY` is unset. The chat UI exposes the primary model;
+`GROQ_API_KEY` and `GEMINI_API_KEY` in the server environment. The chat UI exposes the primary model;
 the fallback is automatic, and credentials remain server-side.
