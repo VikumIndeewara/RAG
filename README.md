@@ -110,23 +110,25 @@ GitHub or Google OAuth keys.
 > embedding API. If real data shouldn't be used, create a **schema-only**
 > branch in Neon (tables, no rows) or use anonymised data.
 >
-> On a schema-only branch, **skip step 2** below. The tables already exist,
-> but the migration history (`drizzle.__drizzle_migrations`) is empty, so
-> `npm run db:migrate` would try to create them again and fail.
+> **Schema-only branch setup.** A schema-only branch has the tables but an
+> empty migration history (`drizzle.__drizzle_migrations`), so
+> `npm run db:migrate` would try to create every table again and fail. Copy
+> production's history onto the branch **right after creating it**, so the
+> history matches the schema it was copied from:
 >
-> The branch has production's schema **as of when you created it**. If this
-> checkout has newer migrations, apply them first, or parts of the app fail
-> (for example, search fails without the rate-limit function):
->
-> 1. On **production**, list the applied migrations:
->    `SELECT name FROM drizzle.__drizzle_migrations ORDER BY id;`
->    (Neon console → SQL Editor).
-> 2. Compare that list with the folders in `src/db/migrations/`. Folder
->    names start with a timestamp, so they sort in order.
-> 3. On the schema-only branch, run each missing folder's `migration.sql`
->    in that order, also in the SQL Editor.
->
-> For ongoing migration work, a normal branch is simpler.
+> 1. In the Neon SQL Editor, on **production**, run this. It only reads, and
+>    it outputs one `INSERT` per applied migration:
+>    ```sql
+>    SELECT string_agg(
+>      format('INSERT INTO drizzle.__drizzle_migrations (hash, created_at, name, applied_at) VALUES (%L, %s, %L, %L);',
+>             hash, coalesce(created_at::text, 'NULL'), name, applied_at),
+>      E'\n' ORDER BY id)
+>    FROM drizzle.__drizzle_migrations;
+>    ```
+> 2. Copy the output and run it on the **new branch**.
+> 3. From then on, use `npm run db:migrate` as usual (step 2 below). It
+>    applies only the migrations the branch doesn't have yet, and records
+>    them, so nothing is skipped or applied twice.
 
 ### 2. Create the database tables
 
