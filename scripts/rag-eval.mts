@@ -32,7 +32,8 @@ const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? a
 function fractionFlag(name: string): number | undefined {
   if (!args.includes(name)) return undefined;
   const raw = flag(name);
-  const value = raw === undefined || raw.startsWith("--") ? NaN : Number(raw);
+  // Number("") is 0, so an empty or blank value must be rejected explicitly.
+  const value = raw === undefined || raw.startsWith("--") || raw.trim() === "" ? NaN : Number(raw);
   if (!Number.isFinite(value) || value < 0 || value > 1) {
     console.error(`${name} needs a number between 0 and 1, e.g. ${name} 0.8`);
     process.exit(2);
