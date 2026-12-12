@@ -56,7 +56,10 @@ function useAdminList<T>(url: string, key: string) {
       }
       // A broken success body must surface as an error, not an empty list.
       const payload = await response.json() as Record<string, unknown>;
-      if (active) setItems((payload[key] as T[]) ?? []);
+      if (active) {
+        setItems((payload[key] as T[]) ?? []);
+        setError("");
+      }
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "Could not load the list.");
     }).finally(() => {
@@ -73,7 +76,10 @@ function useAdminList<T>(url: string, key: string) {
 
   // After a change, discard any request still in flight (it could restore a
   // deleted row) and quietly fetch a fresh list.
-  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
+  const refresh = useCallback(() => {
+    setError("");
+    setAttempt((value) => value + 1);
+  }, []);
 
   return { items, setItems, loading, error, setError, retry, refresh };
 }
