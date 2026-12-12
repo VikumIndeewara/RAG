@@ -8,6 +8,7 @@ import { auth } from "@/lib/auth/auth";
 import { getProcessorChunks } from "@/app/api/upload/upload-validation";
 import { runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
+import { reportError } from "@/lib/observability/report-error";
 
 export const maxDuration = 240;
 
@@ -78,7 +79,8 @@ export async function POST(request: Request) {
   let processorRun: PdfProcessorRun;
   try {
     processorRun = await runPdfProcessor("/process-pdf", file, file.name);
-  } catch {
+  } catch (error) {
+    reportError(error, { area: "chat-attachment", step: "processor" });
     return Response.json({ error: "The PDF processing service is unavailable. Please try again shortly." }, { status: 502 });
   }
 
@@ -115,7 +117,7 @@ export async function POST(request: Request) {
     }
   } catch (error) {
     await db.delete(chatAttachments).where(eq(chatAttachments.id, attachmentId)).catch(() => undefined);
-    console.error("Failed to save chat attachment chunks:", error instanceof Error ? { name: error.name, message: error.message } : "Unknown database error");
+    reportError(error, { area: "chat-attachment", step: "save" });
     return Response.json({ error: "The PDF was processed but could not be saved. Please try again." }, { status: 500 });
   }
 

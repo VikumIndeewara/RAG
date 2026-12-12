@@ -12,6 +12,7 @@ import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
 import { formatChatAttachmentContext, searchChatAttachmentChunks } from "@/lib/chat-attachments/search";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 import { summarizeExtraction } from "@/lib/processor/extraction-methods";
+import { reportError } from "@/lib/observability/report-error";
 
 export const maxDuration = 300;
 
@@ -71,7 +72,16 @@ export async function POST(request: Request) {
     if (existingAttachmentIds.length + newlyAttachedCount > 5) {
       return Response.json({ error: "A conversation can use up to five attached PDFs." }, { status: 400 });
     }
-  } else {
+  }
+
+  // Global spend cap: counted only for valid requests, before anything is
+  // saved or any model is called.
+  const aiBudget = await checkRateLimit("ai_questions", null, request.headers);
+  if (!aiBudget.allowed) {
+    return rateLimitResponse(aiBudget.retryAfterSeconds, "The assistant has reached its daily usage limit.");
+  }
+
+  if (!conversationId) {
     conversationId = randomUUID();
     await db.insert(conversations).values({ id: conversationId, userId: session.user.id, topic: query.slice(0, 120), createdAt: now, updatedAt: now });
   }
@@ -157,13 +167,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
-    console.error(`Chat ${stage} failed:`, error);
-
-    if (error instanceof Error) {
-      console.error("Error name:", error.name);
-      console.error("Error message:", error.message);
-      console.error("Stack:", error.stack);
-    }
+    reportError(error, { area: "chat", stage });
     const errorMessage = message.includes("selected AI model") || message.includes("models are configured")
       ? message
       : stage === "retrieval"

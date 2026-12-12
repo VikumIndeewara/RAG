@@ -7,6 +7,7 @@ import { chunks } from "@/app/db/schemas/chunk-schema";
 import { documents } from "@/app/db/schemas/document-schema";
 import { runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
+import { reportError } from "@/lib/observability/report-error";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
 
 export async function POST(request: Request) {
@@ -47,7 +48,8 @@ export async function POST(request: Request) {
   let processorRun: PdfProcessorRun;
   try {
     processorRun = await runPdfProcessor("/process-pdf", file, file.name);
-  } catch {
+  } catch (error) {
+    reportError(error, { area: "upload", step: "processor" });
     return Response.json(
       { error: "The PDF processing service is unavailable. Please try again shortly." },
       { status: 502 },
@@ -119,10 +121,7 @@ export async function POST(request: Request) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
       return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
     }
-    console.error(
-      "Failed to save uploaded document chunks:",
-      error instanceof Error ? { name: error.name, message: error.message } : "Unknown database error",
-    );
+    reportError(error, { area: "upload", step: "save" });
     return Response.json({ error: "The document was processed but could not be saved. Please try again." }, { status: 500 });
   }
 
