@@ -50,8 +50,12 @@ function useAdminList<T>(url: string, key: string) {
     fetch(url, { cache: "no-store" }).then(async (response) => {
       if (!active) return;
       if (response.status === 401) { router.replace("/admin/login"); return; }
-      const payload = await response.json().catch(() => ({})) as Record<string, unknown> & { error?: string };
-      if (!response.ok) throw new Error(payload.error || "Could not load the list.");
+      if (!response.ok) {
+        const failure = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(failure.error || "Could not load the list.");
+      }
+      // A broken success body must surface as an error, not an empty list.
+      const payload = await response.json() as Record<string, unknown>;
       if (active) setItems((payload[key] as T[]) ?? []);
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "Could not load the list.");
@@ -67,7 +71,11 @@ function useAdminList<T>(url: string, key: string) {
     setAttempt((value) => value + 1);
   }, []);
 
-  return { items, setItems, loading, error, setError, retry };
+  // After a change, discard any request still in flight (it could restore a
+  // deleted row) and quietly fetch a fresh list.
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
+
+  return { items, setItems, loading, error, setError, retry, refresh };
 }
 
 function ListStatus({ loading, error, retry, label }: { loading: boolean; error: string; retry: () => void; label: string }) {
@@ -102,12 +110,13 @@ async function deleteRecord(url: string) {
 }
 
 export function UsersPanel({ onChanged }: { onChanged: () => void }) {
-  const { items: users, setItems, loading, error, setError, retry } = useAdminList<AdminUser>("/api/admin/users", "users");
+  const { items: users, setItems, loading, error, setError, retry, refresh } = useAdminList<AdminUser>("/api/admin/users", "users");
 
   async function remove(target: AdminUser) {
     try {
       await deleteRecord(`/api/admin/users/${encodeURIComponent(target.id)}`);
       setItems((current) => current?.filter((item) => item.id !== target.id) ?? null);
+      refresh();
       onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The user could not be deleted.");
@@ -145,7 +154,7 @@ export function UsersPanel({ onChanged }: { onChanged: () => void }) {
 }
 
 export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
-  const { items: documents, setItems, loading, error, setError, retry } = useAdminList<AdminDocument>("/api/admin/documents", "documents");
+  const { items: documents, setItems, loading, error, setError, retry, refresh } = useAdminList<AdminDocument>("/api/admin/documents", "documents");
   const [filter, setFilter] = useState("");
 
   const groups = useMemo(() => {
@@ -166,6 +175,7 @@ export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
     try {
       await deleteRecord(`/api/admin/documents/${encodeURIComponent(target.id)}`);
       setItems((current) => current?.filter((item) => item.id !== target.id) ?? null);
+      refresh();
       onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The document could not be deleted.");
