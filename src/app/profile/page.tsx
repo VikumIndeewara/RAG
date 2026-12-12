@@ -76,7 +76,7 @@ function DeleteAccount() {
       className="delete-dialog"
       aria-labelledby="delete-account-heading"
       onCancel={(event) => { if (deleting) event.preventDefault(); }}
-      onClick={(event) => { if (event.target === dialogRef.current) closeDialog(); }}
+      onMouseDown={(event) => { if (event.target === dialogRef.current) closeDialog(); }}
     >
       <div className="danger-zone">
         <h2 id="delete-account-heading">Delete your account?</h2>

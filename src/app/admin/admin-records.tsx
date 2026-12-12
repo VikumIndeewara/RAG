@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExtractionBadge } from "@/components/extraction-badge";
 import type { ExtractionMethod } from "@/lib/processor/extraction-methods";
@@ -231,4 +231,35 @@ export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
       </div>
     ))}
   </section>;
+}
+
+/**
+ * Pop-up window for the Users or Resources list. A native modal <dialog>: the
+ * page behind is inert, Escape or the backdrop closes it, and the browser
+ * returns focus to the card that opened it. Full screen on phones.
+ */
+export function RecordsDialog({ panel, onClose, onChanged }: { panel: "users" | "documents" | null; onClose: () => void; onChanged: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (panel && !dialog.open) dialog.showModal();
+    if (!panel && dialog.open) dialog.close();
+  }, [panel]);
+
+  return <dialog
+    ref={dialogRef}
+    className="admin-records-dialog"
+    aria-labelledby={panel === "users" ? "admin-users-title" : "admin-documents-title"}
+    onClose={onClose}
+    // mousedown, not click: a text selection that starts inside and ends on the backdrop
+    // produces a click targeting the dialog, which would close it by accident.
+    onMouseDown={(event) => { if (event.target === dialogRef.current) onClose(); }}
+  >
+    {panel && <div className="admin-records-dialog-body">
+      <button className="admin-dialog-close" type="button" aria-label="Close" onClick={onClose}>×</button>
+      {panel === "users" ? <UsersPanel onChanged={onChanged} /> : <DocumentsPanel onChanged={onChanged} />}
+    </div>}
+  </dialog>;
 }

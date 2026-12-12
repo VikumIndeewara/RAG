@@ -39,8 +39,13 @@ export function SourcePreviewPanel({ source, onClose, modal = false }: { source:
   useEffect(() => {
     if (!isOpen || !modal) return;
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    closeRef.current?.focus();
-    return () => previouslyFocused?.focus?.();
+    // Next frame: the content behind becomes inert in this same commit, and the browser's
+    // focus fix-up for that would otherwise override an immediate focus() call.
+    const frame = requestAnimationFrame(() => closeRef.current?.focus());
+    return () => {
+      cancelAnimationFrame(frame);
+      previouslyFocused?.focus?.();
+    };
   }, [isOpen, modal]);
 
   const [loadedPreviewKey, setLoadedPreviewKey] = useState<string | null>(null);

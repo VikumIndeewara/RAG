@@ -244,7 +244,7 @@ html[data-theme="dark"] .theme-toggle:hover { border-color: #b7791f; background:
 .danger-zone { width: 100%; padding: 22px; border-radius: 12px; background: #fff; text-align: left; }
 .danger-zone h2 { margin: 0 0 8px; color: #a32b1b; font-size: 15px; font-weight: 650; }
 .danger-zone p, .danger-zone li { margin: 0 0 6px; color: #5f5f5f; font-size: 12px; line-height: 1.55; }
-.danger-zone ul { margin: 0 0 8px; padding-left: 18px; }
+.danger-zone ul { margin: 0 0 8px; padding-left: 18px; list-style: disc; } /* Tailwind's reset removes bullets */
 .danger-zone form { display: grid; gap: 7px; margin-top: 12px; }
 .danger-zone label { color: #444; font-size: 12px; }
 .danger-zone input { min-height: 38px; padding: 0 10px; border: 1px solid #ddd; border-radius: 7px; background: #fff; color: #171717; font: inherit; font-size: 13px; }
@@ -262,7 +262,7 @@ html[data-theme="dark"] .danger-error { color: #f19a8f !important; }
 /* Delete account button and confirmation dialog (profile page) */
 .profile-delete-account { margin-top: 10px; padding: 9px 14px; border: 1px solid #e0b4ae; border-radius: 7px; background: #fff; color: #a32b1b; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; }
 .profile-delete-account:hover { border-color: #b42318; background: #fff7f6; }
-.delete-dialog { width: min(440px, calc(100vw - 32px)); padding: 0; border: 1px solid #f0c4c0; border-radius: 12px; background: #fff; color: #171717; box-shadow: 0 24px 70px rgb(0 0 0 / 22%); }
+.delete-dialog { margin: auto; width: min(440px, calc(100vw - 32px)); padding: 0; border: 1px solid #f0c4c0; border-radius: 12px; background: #fff; color: #171717; box-shadow: 0 24px 70px rgb(0 0 0 / 22%); }
 .delete-dialog::backdrop { background: rgb(0 0 0 / 45%); }
 .delete-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .delete-dialog-actions .profile-signout { margin-top: 0; }

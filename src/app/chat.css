@@ -704,3 +704,17 @@ html[data-theme="dark"] .chat-app .source-panel-note { color: #aaa; }
 /* Settings and delete dialogs sit above the mobile drawer (40) and source sheet (45). */
 .settings-backdrop { z-index: 50; }
 .delete-confirm-backdrop { z-index: 60; }
+
+/* Account menu: the whole avatar + name pill is the trigger. */
+.account-trigger { padding: 3px 6px 3px 3px; border: 1px solid transparent; border-radius: 999px; background: none; color: inherit; cursor: pointer; font: inherit; }
+.account-trigger:hover, .account-trigger[aria-expanded="true"] { border-color: #e2e2e2; background: #f6f6f6; }
+.account-trigger .account-more { pointer-events: none; }
+.account-trigger[aria-expanded="true"] .account-more { transform: rotate(-90deg); }
+.account-menu { z-index: 30; width: min(240px, calc(100vw - 24px)); }
+.account-menu-user > span { font-size: 13px; }
+.account-menu-user small { font-size: 12px; }
+.account-menu-item { font-size: 13px; }
+.chat-app.dark-mode .account-trigger:hover, .chat-app.dark-mode .account-trigger[aria-expanded="true"],
+html[data-theme="dark"] .chat-app .account-trigger:hover, html[data-theme="dark"] .chat-app .account-trigger[aria-expanded="true"] { border-color: #444; background: #2a2a2a; }
+@media (max-width: 768px) { .account-trigger { padding: 2px; } .account-trigger .account-name, .account-trigger .account-more { display: none; } }
+@media (pointer: coarse) { .account-trigger { min-width: 44px; min-height: 44px; justify-content: center; } .account-menu-item { min-height: 44px; } }

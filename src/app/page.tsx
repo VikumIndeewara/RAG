@@ -113,6 +113,8 @@ export default function Home() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerWasOpen = useRef(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement>(null);
   const wasLoadingConversation = useRef(false);
   const focusBeforeModal = useRef<HTMLElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -260,6 +262,28 @@ export default function Home() {
       fallback?.focus();
     }
   }, [modalOpen, deleteConfirmation]);
+
+  // Account menu: close on a click outside it, or on Escape (returning focus to the trigger).
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!accountMenuRef.current?.contains(event.target as Node)) setAccountMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // The menu owns this Escape: don't let it also close the source preview.
+      event.stopPropagation();
+      const focusWasInMenu = accountMenuRef.current?.contains(document.activeElement) ?? false;
+      setAccountMenuOpen(false);
+      if (focusWasInMenu) accountTriggerRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [accountMenuOpen]);
 
   // Escape closes the mobile drawer.
   useEffect(() => {
@@ -538,17 +562,23 @@ export default function Home() {
             <ThemeToggle />
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
-              <div className="account-pill">
-                <span className="account-avatar">{user.image ? <Image src={user.image} alt="" width={30} height={30} unoptimized /> : user.name?.trim().charAt(0).toUpperCase() || "U"}</span>
-                <span className="account-name">{user.name || "Your account"}</span>
-                <div className="account-menu-wrap">
-                  <button className="account-more" type="button" aria-label="Open account menu" aria-haspopup="menu" aria-expanded={accountMenuOpen} title="Account menu" onClick={() => setAccountMenuOpen((open) => !open)}><Icon name="chevron" size={15} /></button>
-                  {accountMenuOpen && <div className="account-menu" role="menu">
-                    <div className="account-menu-user"><span>{user.name || "Your account"}</span><small>{user.email}</small></div>
-                    <Link href="/profile" className="account-menu-item" role="menuitem" onClick={() => setAccountMenuOpen(false)}><span className="menu-profile-icon">{user.name?.trim().charAt(0).toUpperCase() || "U"}</span>Go to profile</Link>
-                    <button className="account-menu-item signout-item" role="menuitem" type="button" onClick={() => void signOutAndRefresh()}><Icon name="arrow" size={15} />Sign out</button>
-                  </div>}
-                </div>
+              <div
+                className="account-menu-wrap"
+                ref={accountMenuRef}
+                // Close when keyboard focus moves outside the menu (e.g. Tab to the composer).
+                onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAccountMenuOpen(false); }}
+              >
+                {/* The whole avatar + name pill opens the menu (the old chevron-only button was hidden on phones). */}
+                <button ref={accountTriggerRef} className="account-pill account-trigger" type="button" aria-expanded={accountMenuOpen} aria-controls="account-menu" aria-label={`Account menu for ${user.name || "your account"}`} title="Account" onClick={() => setAccountMenuOpen((open) => !open)}>
+                  <span className="account-avatar">{user.image ? <Image src={user.image} alt="" width={30} height={30} unoptimized /> : user.name?.trim().charAt(0).toUpperCase() || "U"}</span>
+                  <span className="account-name">{user.name || "Your account"}</span>
+                  <span className="account-more" aria-hidden="true"><Icon name="chevron" size={15} /></span>
+                </button>
+                {accountMenuOpen && <div className="account-menu" id="account-menu">
+                  <div className="account-menu-user"><span>{user.name || "Your account"}</span><small>{user.email}</small></div>
+                  <Link href="/profile" className="account-menu-item" onClick={() => setAccountMenuOpen(false)}><span className="menu-profile-icon">{user.name?.trim().charAt(0).toUpperCase() || "U"}</span>Go to profile</Link>
+                  <button className="account-menu-item signout-item" type="button" onClick={() => void signOutAndRefresh()}><Icon name="arrow" size={15} />Sign out</button>
+                </div>}
               </div>
             ) : <div className="auth-actions"><Link href="/auth" className="login-link">Log in</Link><Link href="/auth" className="signup-button">Sign up <Icon name="arrow" size={14} /></Link></div>}
           </div>
