@@ -20,7 +20,7 @@ export async function GET() {
     const batchIds = batches.map((batch) => batch.id);
     const failed = batchIds.length ? await db.select({
       batchId: bulkImportFiles.batchId, id: bulkImportFiles.id, filename: bulkImportFiles.filename,
-      error: bulkImportFiles.error,
+      folderPath: bulkImportFiles.folderPath, error: bulkImportFiles.error,
     }).from(bulkImportFiles).where(and(inArray(bulkImportFiles.batchId, batchIds), eq(bulkImportFiles.status, "failed"))).limit(500) : [];
     const failedByBatch = new Map<string, typeof failed>();
     for (const file of failed) {

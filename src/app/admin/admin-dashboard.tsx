@@ -59,7 +59,8 @@ type ImportBatch = {
   failedFiles: number;
   skippedFiles: number;
   createdAt: string;
-  failures: { id: string; filename: string; error: string | null }[];
+  scanNote: string | null;
+  failures: { id: string; filename: string; folderPath: string | null; error: string | null }[];
 };
 
 const cards: { key: keyof Metrics; label: string; detail: string }[] = [
@@ -213,7 +214,7 @@ export function AdminDashboard() {
       <ExtractionSettings />
       <section className="admin-import-section" aria-labelledby="bulk-import-title">
         <div><p className="admin-eyebrow">BACKGROUND INDEXING</p><h2 id="bulk-import-title">Import PDFs from Google Drive</h2>
-          <p className="admin-description">Paste a shared folder link. PDFs are indexed for all users in the background, three at a time.</p></div>
+          <p className="admin-description">Paste a shared folder link. PDFs in it and its subfolders (up to 5 levels deep, at most 500 PDFs per import) are indexed for all users in the background, three at a time.</p></div>
         <form className="admin-import-form" onSubmit={startImport}>
           <label htmlFor="drive-folder-link">Google Drive folder link</label>
           <div className="admin-import-controls"><input id="drive-folder-link" type="url" required value={folderLink} onChange={(event) => setFolderLink(event.target.value)} placeholder="https://drive.google.com/drive/folders/…" />
@@ -224,8 +225,9 @@ export function AdminDashboard() {
           {imports.length === 0 ? <p className="admin-import-empty">No Drive imports yet.</p> : imports.map((batch) => <article className="admin-import-card" key={batch.id}>
             <div className="admin-import-heading"><div><strong>{batch.folderName}</strong><span>{new Date(batch.createdAt).toLocaleString()}</span></div><span className={`admin-import-status status-${batch.status}`}>{batch.status.replaceAll("_", " ")}</span></div>
             <p className="admin-import-counts">{batch.indexedFiles.toLocaleString()} indexed · {batch.failedFiles.toLocaleString()} failed · {batch.skippedFiles.toLocaleString()} skipped · {batch.totalFiles.toLocaleString()} PDFs found</p>
+            {batch.scanNote && <p className="admin-import-note" role="note">{batch.scanNote}</p>}
             {batch.totalFiles > 0 && <progress max={batch.totalFiles} value={batch.indexedFiles + batch.failedFiles + batch.skippedFiles} aria-label={`Processed ${batch.indexedFiles} of ${batch.totalFiles} PDFs`} />}
-            {batch.failures.length > 0 && <div className="admin-import-failures"><p>Failed PDFs</p><ul>{batch.failures.map((failure) => <li key={failure.id}><span>{failure.filename}</span><small>{failure.error}</small></li>)}</ul>
+            {batch.failures.length > 0 && <div className="admin-import-failures"><p>Failed PDFs</p><ul>{batch.failures.map((failure) => <li key={failure.id}><span>{failure.folderPath ? <><span className="admin-import-path">{failure.folderPath.replaceAll("/", " / ")} / </span>{failure.filename}</> : failure.filename}</span><small>{failure.error}</small></li>)}</ul>
               {batch.failedFiles > batch.failures.length && <small>Showing the first {batch.failures.length} failures.</small>}
             </div>}
             {batch.failedFiles > 0 && !["queued", "processing"].includes(batch.status) && <button className="admin-retry-button" type="button" onClick={() => void retryFailed(batch.id)} disabled={retryingBatch === batch.id}>{retryingBatch === batch.id ? "Queueing retry…" : `Retry ${batch.failedFiles} failed PDFs`}</button>}

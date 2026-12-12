@@ -7,6 +7,9 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 let cachedToken: { value: string; expiresAt: number } | null = null;
 
 export type DrivePdf = { id: string; name: string; mimeType: string };
+export type DriveFolder = { id: string; name: string };
+
+const FOLDER_MIME_TYPE = "application/vnd.google-apps.folder";
 
 export function getDriveFolderId(folderLink: string): string | null {
   try {
@@ -60,19 +63,30 @@ export async function getDriveFolderName(folderId: string): Promise<string> {
   return folder.name ?? "Google Drive folder";
 }
 
-export async function listDrivePdfs(folderId: string, pageToken?: string): Promise<{ files: DrivePdf[]; nextPageToken?: string }> {
+/**
+ * One page of a folder's direct children: its PDFs and its subfolders, in a single query.
+ * Shortcuts (application/vnd.google-apps.shortcut) aren't matched, so they're skipped: they
+ * can point outside the shared folder or back up the tree.
+ */
+export async function listDriveFolderPage(folderId: string, pageToken?: string): Promise<{ pdfs: DrivePdf[]; folders: DriveFolder[]; nextPageToken?: string }> {
   const token = await getAccessToken();
   const params = new URLSearchParams({
-    q: `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false and mimeType = 'application/pdf'`,
-    fields: "nextPageToken,files(id,name,mimeType)", pageSize: "1000", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+    q: `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false and (mimeType = 'application/pdf' or mimeType = '${FOLDER_MIME_TYPE}')`,
+    fields: "nextPageToken,files(id,name,mimeType)", pageSize: "1000", orderBy: "folder,name",
+    supportsAllDrives: "true", includeItemsFromAllDrives: "true",
   });
   if (pageToken) params.set("pageToken", pageToken);
   const response = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
     headers: { authorization: `Bearer ${token}` }, cache: "no-store",
   });
-  if (!response.ok) throw Object.assign(new Error(`Google Drive could not list PDFs (${response.status}).`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(`Google Drive could not list the folder (${response.status}).`), { status: response.status });
   const payload = await response.json() as { files?: DrivePdf[]; nextPageToken?: string };
-  return { files: payload.files ?? [], nextPageToken: payload.nextPageToken };
+  const files = payload.files ?? [];
+  return {
+    pdfs: files.filter((file) => file.mimeType === "application/pdf"),
+    folders: files.filter((file) => file.mimeType === FOLDER_MIME_TYPE).map(({ id, name }) => ({ id, name })),
+    nextPageToken: payload.nextPageToken,
+  };
 }
 
 export async function downloadDrivePdf(fileId: string): Promise<Buffer> {

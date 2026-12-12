@@ -41,3 +41,5 @@ body.dark-mode .admin-delete-button:hover:not(:disabled){background:#33201d;bord
 body.dark-mode .admin-records-dialog{border-color:#363636;background:#1c1c1c;color:#f4f4f4}body.dark-mode .admin-dialog-close{border-color:#444;background:#222;color:#eee}
 @media(max-width:640px){.admin-records-dialog{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0}.admin-records-dialog-body{min-height:100dvh;max-height:100dvh;padding-bottom:env(safe-area-inset-bottom)}.admin-records-dialog .admin-records{padding:16px 14px 24px}}
 @media(pointer:coarse){.admin-dialog-close{width:44px;height:44px}.admin-delete-button,.admin-cancel-button{min-height:44px}}
+.admin-import-note{margin:0 0 10px;padding:8px 10px;border:1px solid #f1dcb0;border-radius:7px;background:#fffaf0;color:#80520c;font-size:12px;line-height:1.5}.admin-import-path{color:#888;font-weight:400}
+body.dark-mode .admin-import-note{border-color:#5c4a22;background:#251f12;color:#e9bd72}body.dark-mode .admin-import-path{color:#999}
