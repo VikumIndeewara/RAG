@@ -40,8 +40,10 @@ export const auth = betterAuth({
     // attachments. Requires a sign-in within the last day (session freshness).
     deleteUser: {
       enabled: true,
-      afterDelete: async (deletedUser) => {
-        await deleteRateLimitEventsForUser(deletedUser.id);
+      // Rate-limit events aren't linked to the user row, so remove them first:
+      // if this fails, the account still exists and the user can try again.
+      beforeDelete: async (userToDelete) => {
+        await deleteRateLimitEventsForUser(userToDelete.id);
       },
     },
   },

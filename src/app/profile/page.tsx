@@ -25,7 +25,15 @@ function DeleteAccount() {
     if (confirmation !== CONFIRM_WORD) return;
     setDeleting(true);
     setError("");
-    const { error: deleteError } = await authClient.deleteUser();
+    let deleteError: { code?: string } | null;
+    try {
+      ({ error: deleteError } = await authClient.deleteUser());
+    } catch {
+      // Network failure before the server answered.
+      setDeleting(false);
+      setError("Couldn't reach the server. Check your connection and try again.");
+      return;
+    }
     if (!deleteError) {
       // Full reload, not client navigation, so no cached session survives the deletion.
       // eslint-disable-next-line @next/next/no-location-assign-relative-destination
