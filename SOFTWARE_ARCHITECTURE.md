@@ -981,7 +981,8 @@ Potential bottlenecks: Docling CPU/memory use occurs synchronously inside reques
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Enable the admin dashboard when both are set. |
 | `GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY` | Google Drive bulk import. |
 | `RATE_LIMIT_*` | Optional limits for search, chat, uploads (`RATE_LIMIT_UPLOAD_LOGIN`) and admin sign-in (`RATE_LIMIT_ADMIN_LOGIN`); see `.env.example`. |
-| `GEMINI_API_KEY`, `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` (processors) | Read by the Python processors for embeddings; not part of the Next.js environment. |
+| `GEMINI_API_KEY` (processors) | The Python processors also need it, for embeddings. Set it in both the Next.js and the processor environments. |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | Python processors only (embedding provider and model); not part of the Next.js environment. |
 
 Python-specific values are read with `os.getenv` and are not validated by the Next.js `serverEnv` schema. Python version and deployment runtime are not declared.
 
