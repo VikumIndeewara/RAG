@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ExtractionBadge } from "@/components/extraction-badge";
 import type { ExtractionMethod } from "@/lib/processor/extraction-methods";
@@ -33,27 +33,47 @@ type AdminDocument = {
 const formatDate = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const formatSize = (bytes: number | null) => bytes === null ? null : bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
-/** Loads an admin list endpoint, redirecting to sign-in on 401. */
+/**
+ * Loads an admin list endpoint, redirecting to sign-in on 401. `loading` is
+ * tracked separately from `items`, so a failed request shows its error and a
+ * Retry button instead of "Loading…" forever.
+ */
 function useAdminList<T>(url: string, key: string) {
   const router = useRouter();
   const [items, setItems] = useState<T[] | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
     fetch(url, { cache: "no-store" }).then(async (response) => {
       if (!active) return;
       if (response.status === 401) { router.replace("/admin/login"); return; }
-      const payload = await response.json() as Record<string, unknown> & { error?: string };
+      const payload = await response.json().catch(() => ({})) as Record<string, unknown> & { error?: string };
       if (!response.ok) throw new Error(payload.error || "Could not load the list.");
       if (active) setItems((payload[key] as T[]) ?? []);
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "Could not load the list.");
+    }).finally(() => {
+      if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [key, router, url]);
+  }, [attempt, key, router, url]);
 
-  return { items, setItems, error, setError };
+  const retry = useCallback(() => {
+    setError("");
+    setLoading(true);
+    setAttempt((value) => value + 1);
+  }, []);
+
+  return { items, setItems, loading, error, setError, retry };
+}
+
+function ListStatus({ loading, error, retry, label }: { loading: boolean; error: string; retry: () => void; label: string }) {
+  if (loading) return <p className="admin-loading" role="status">Loading {label}…</p>;
+  if (error) return <div className="admin-error admin-banner admin-list-error" role="alert"><span>{error}</span><button className="admin-cancel-button" type="button" onClick={retry}>Retry</button></div>;
+  return null;
 }
 
 /** Two-step delete: the first click asks for confirmation, the second deletes. */
@@ -82,7 +102,7 @@ async function deleteRecord(url: string) {
 }
 
 export function UsersPanel({ onChanged }: { onChanged: () => void }) {
-  const { items: users, setItems, error, setError } = useAdminList<AdminUser>("/api/admin/users", "users");
+  const { items: users, setItems, loading, error, setError, retry } = useAdminList<AdminUser>("/api/admin/users", "users");
 
   async function remove(target: AdminUser) {
     try {
@@ -99,8 +119,8 @@ export function UsersPanel({ onChanged }: { onChanged: () => void }) {
       <h2 id="admin-users-title">Users</h2>
       {users && <span>{users.length.toLocaleString()} registered · {users.filter((item) => item.signedIn).length} signed in</span>}
     </div>
-    {error && <div className="admin-error admin-banner" role="alert">{error}</div>}
-    {!users ? <p className="admin-loading" role="status">Loading users…</p> : users.length === 0 ? <p className="admin-import-empty">No users yet.</p> : (
+    <ListStatus loading={loading} error={error} retry={retry} label="users" />
+    {!users ? null : users.length === 0 ? <p className="admin-import-empty">No users yet.</p> : (
       <ul className="admin-record-list">
         {users.map((item) => <li className="admin-import-card admin-record" key={item.id}>
           <div className="admin-record-main">
@@ -125,7 +145,7 @@ export function UsersPanel({ onChanged }: { onChanged: () => void }) {
 }
 
 export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
-  const { items: documents, setItems, error, setError } = useAdminList<AdminDocument>("/api/admin/documents", "documents");
+  const { items: documents, setItems, loading, error, setError, retry } = useAdminList<AdminDocument>("/api/admin/documents", "documents");
   const [filter, setFilter] = useState("");
 
   const groups = useMemo(() => {
@@ -158,8 +178,8 @@ export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
       {documents && <span>{documents.length.toLocaleString()} documents · {documents.filter((item) => !item.owner).length} shared</span>}
     </div>
     <input className="admin-records-filter" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter by title, file name or owner" aria-label="Filter documents" />
-    {error && <div className="admin-error admin-banner" role="alert">{error}</div>}
-    {!documents ? <p className="admin-loading" role="status">Loading documents…</p> : groups.length === 0 ? <p className="admin-import-empty">{filter ? "No documents match the filter." : "No documents yet."}</p> : groups.map((group) => (
+    <ListStatus loading={loading} error={error} retry={retry} label="documents" />
+    {!documents ? null : groups.length === 0 ? <p className="admin-import-empty">{filter ? "No documents match the filter." : "No documents yet."}</p> : groups.map((group) => (
       <div className="admin-record-group" key={group.label + (group.detail ?? "")}>
         <h3>{group.label} <span>{group.items.length} {group.items.length === 1 ? "document" : "documents"}{group.detail ? ` · ${group.detail}` : ""}</span></h3>
         <ul className="admin-record-list">
