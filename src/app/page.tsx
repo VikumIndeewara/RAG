@@ -102,7 +102,19 @@ export default function Home() {
   const [modelError, setModelError] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
   const [previewSource, setPreviewSource] = useState<PreviewSource | null>(null);
+  // Phones and small tablets: the sidebar is a slide-over drawer instead of a column.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  // False when the user has scrolled up to read; then new messages don't yank the view.
+  const [atBottom, setAtBottom] = useState(true);
+  // Matches the CSS breakpoint where the sidebar becomes a drawer and the source preview a full-screen sheet.
+  const [isMobileLayout, setIsMobileLayout] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const messageListRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerWasOpen = useRef(false);
+  const wasLoadingConversation = useRef(false);
+  const focusBeforeModal = useRef<HTMLElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const chatViewVersion = useRef(0);
   const historyRequestVersion = useRef(0);
@@ -173,6 +185,97 @@ export default function Home() {
     window.localStorage.setItem("ragapp:ai-model", model);
   }
 
+  const scrollToLatest = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const list = messageListRef.current;
+    if (list) list.scrollTo({ top: list.scrollHeight, behavior });
+  }, []);
+
+  function handleMessageScroll() {
+    const list = messageListRef.current;
+    if (list) setAtBottom(list.scrollHeight - list.scrollTop - list.clientHeight < 80);
+  }
+
+  // Follow new messages and the "searching" indicator, unless the user scrolled up to read.
+  useEffect(() => {
+    if (atBottom) scrollToLatest();
+  }, [messages.length, isSearching, atBottom, scrollToLatest]);
+
+  // Grow the composer with its text, like ChatGPT and Claude (capped by CSS max-height).
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight}px`;
+  }, [prompt]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 768px)");
+    const update = () => {
+      setIsMobileLayout(query.matches);
+      if (!query.matches) setDrawerOpen(false);
+    };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  // When an opened conversation finishes loading, show its newest message (the list remounts,
+  // so the message-count effect may not fire). Only on load completion, so scrolling up while
+  // a new chat's first answer is pending isn't overridden.
+  useEffect(() => {
+    if (wasLoadingConversation.current && !loadingConversation) {
+      setAtBottom(true);
+      scrollToLatest("auto");
+    }
+    wasLoadingConversation.current = loadingConversation;
+  }, [loadingConversation, scrollToLatest]);
+
+  const modalOpen = settingsOpen || deleteConfirmation !== null;
+
+  // Drawer focus: move into the drawer when it opens; back to the menu button when it closes,
+  // unless it closed to open a dialog (that dialog takes focus instead).
+  useEffect(() => {
+    if (drawerOpen) drawerCloseRef.current?.focus();
+    else if (drawerWasOpen.current && !modalOpen) menuButtonRef.current?.focus();
+    drawerWasOpen.current = drawerOpen;
+  }, [drawerOpen, modalOpen]);
+
+  // Settings and delete dialogs: focus the top-most dialog's first button; when all close,
+  // return focus to where it was (or the menu button if that control is now hidden).
+  useEffect(() => {
+    if (modalOpen) {
+      if (!focusBeforeModal.current) focusBeforeModal.current = document.activeElement as HTMLElement | null;
+      const selector = deleteConfirmation ? ".delete-confirm-dialog button" : ".settings-dialog button";
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+    } else if (focusBeforeModal.current) {
+      const previous = focusBeforeModal.current;
+      focusBeforeModal.current = null;
+      // Fall back when the opener is gone or hidden, e.g. a deleted conversation's button,
+      // or the drawer's Settings button once the drawer closes. The menu button is only
+      // visible on mobile (or with a collapsed sidebar), so try other always-present controls.
+      const usable = (element: HTMLElement | null): element is HTMLElement => Boolean(element) && element!.isConnected &&
+        !element!.closest("[inert]") &&
+        (typeof element!.checkVisibility === "function" ? element!.checkVisibility({ checkVisibilityCSS: true }) : element!.offsetParent !== null);
+      const fallback = [previous, menuButtonRef.current, document.querySelector<HTMLElement>(".new-chat-button"), inputRef.current].find(usable);
+      fallback?.focus();
+    }
+  }, [modalOpen, deleteConfirmation]);
+
+  // Escape closes the mobile drawer.
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setDrawerOpen(false); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [drawerOpen]);
+
+  const isDrawerLayout = () => window.matchMedia("(max-width: 768px)").matches;
+
+  function openNavigation() {
+    if (isDrawerLayout()) setDrawerOpen(true);
+    else setCollapsed(false);
+  }
+
   function startNewChat() {
     for (const attachment of attached) {
       if (!attachment.file && !attachment.conversationId) void fetch(`/api/chat/attachments?id=${encodeURIComponent(attachment.id)}`, { method: "DELETE" });
@@ -187,7 +290,10 @@ export default function Home() {
     setPrompt("");
     setAttached([]);
     setNotice("");
-    inputRef.current?.focus();
+    setDrawerOpen(false);
+    setAtBottom(true);
+    // On touch devices focusing would pop up the keyboard over the welcome screen.
+    if (!window.matchMedia("(pointer: coarse)").matches) inputRef.current?.focus();
   }
 
   async function openConversation(conversation: ConversationSummary) {
@@ -195,6 +301,8 @@ export default function Home() {
     setIsSearching(false);
     setLoadingConversation(true);
     setNotice("");
+    setDrawerOpen(false);
+    setAtBottom(true);
     try {
       const response = await fetch(`/api/chat/conversations/${encodeURIComponent(conversation.id)}`, { cache: "no-store" });
       const payload = await readJson<{ conversation?: { id: string; topic: string }; messages?: Array<{ id: string; role: string; text: string; model: string | null; metadata?: { results?: SearchResult[]; citations?: Citation[]; extraction?: unknown } | null }>; error?: string }>(response);
@@ -265,6 +373,8 @@ export default function Home() {
       setNotice("Enter a question to search your resources.");
       return;
     }
+    // Sending always brings the conversation back to the newest message.
+    setAtBottom(true);
     const selectedAttachments = attached;
     let preparedAttachments = selectedAttachments;
     const attachmentText = selectedAttachments.length ? `\n\nAttached: ${selectedAttachments.map(({ filename }) => filename).join(", ")}` : "";
@@ -386,36 +496,45 @@ export default function Home() {
   }
 
   return (
-    <main className={`chat-app${theme === "dark" ? " dark-mode" : ""}${collapsed ? " sidebar-collapsed" : ""}${previewSource ? " source-preview-open" : ""}`}>
-      <aside className="chat-sidebar" aria-label="Main navigation">
+    <main className={`chat-app${theme === "dark" ? " dark-mode" : ""}${collapsed ? " sidebar-collapsed" : ""}${previewSource ? " source-preview-open" : ""}${drawerOpen ? " drawer-open" : ""}`}>
+      {drawerOpen && <div className="drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />}
+      <aside
+        className="chat-sidebar"
+        id="chat-navigation"
+        aria-label="Main navigation"
+        role={drawerOpen ? "dialog" : undefined}
+        aria-modal={drawerOpen || undefined}
+        inert={(isMobileLayout && !drawerOpen) || (isMobileLayout && Boolean(previewSource)) || modalOpen || undefined}
+      >
         <div className="sidebar-top">
           <div className="sidebar-brand-row">
             <Link className="chat-brand" href="/" aria-label="SOR Study Assistant home"><BrandLogo /><span className="brand-word">SOR Study Assistant</span></Link>
             <button className="icon-button sidebar-toggle" type="button" onClick={() => setCollapsed(!collapsed)} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"}><Icon name="menu" /></button>
+            <button ref={drawerCloseRef} className="icon-button drawer-close" type="button" onClick={() => setDrawerOpen(false)} aria-label="Close menu" title="Close menu"><Icon name="close" /></button>
           </div>
           {/* <button className="new-chat-button" type="button" onClick={startNewChat} title="New chat"><Icon name="plus" /><span>New chat</span><kbd>⌘ K</kbd></button> */}
           <div className="sidebar-label">YOUR SPACE</div>
           {/* <button className="nav-item current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button> */}
           <button className="new-chat-button current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button>
           <div className="sidebar-label recent-label">RECENT</div>
-          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => setDeleteConfirmation({ type: "conversation", conversation })}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
+          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => { setDrawerOpen(false); setDeleteConfirmation({ type: "conversation", conversation }); }}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
         </div>
         <div className="sidebar-bottom">
           <Link className="nav-item" href="/upload" title="Search resources"><Icon name="book" /><span>My resources</span></Link>
-          <button className="nav-item" type="button" onClick={() => void openSettings()} title="Settings"><Icon name="settings" /><span>Settings</span></button>
+          <button className="nav-item" type="button" onClick={() => { setDrawerOpen(false); void openSettings(); }} title="Settings"><Icon name="settings" /><span>Settings</span></button>
           <div className="sidebar-footer"><span className="footer-avatar">{user?.name?.trim().charAt(0).toUpperCase() || "S"}</span><span className="footer-brand">SOR Study Assistant</span><span className="footer-plan">FREE</span></div>
         </div>
       </aside>
 
-      <div className={`chat-workspace${previewSource ? " source-preview-open" : ""}`}>
-      <section className="chat-main">
+      <div className={`chat-workspace${previewSource ? " source-preview-open" : ""}`} inert={drawerOpen || modalOpen || undefined}>
+      <section className="chat-main" inert={(isMobileLayout && Boolean(previewSource)) || undefined}>
         <header className="chat-header">
           <div className="header-left">
-            {collapsed && <button className="icon-button header-menu" type="button" onClick={() => setCollapsed(false)} aria-label="Expand sidebar"><Icon name="menu" /></button>}
+            <button ref={menuButtonRef} className="icon-button header-menu" type="button" onClick={openNavigation} aria-label="Open menu" aria-controls="chat-navigation" aria-expanded={drawerOpen}><Icon name="menu" /></button>
             <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={14} /><strong>{activeTopic || "New chat"}</strong></div>
           </div>
           <div className="header-actions">
-            <Link className="resource-search" href="/resources/search"><Icon name="search" size={16} /><span>Search resources</span></Link>
+            <Link className="resource-search" href="/resources/search" aria-label="Search resources" title="Search resources"><Icon name="search" size={16} /><span>Search resources</span></Link>
             <ThemeToggle />
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
@@ -448,7 +567,7 @@ export default function Home() {
               </div>
             </div>
           ) : (
-            <div className="message-list" aria-live="polite">{messages.map((message) => message.role === "user" ? (
+            <div className="message-list" ref={messageListRef} onScroll={handleMessageScroll} aria-live="polite">{messages.map((message) => message.role === "user" ? (
               <article className="chat-message user-message" key={message.id}><div className="message-avatar">{user?.name?.trim().charAt(0).toUpperCase() || "Y"}</div><div><div className="message-author">You</div><p>{message.text}</p></div></article>
             ) : (
               <article className="chat-message assistant-message" key={message.id}>
@@ -482,6 +601,7 @@ export default function Home() {
           )}
 
           <div className="composer-wrap">
+            {messages.length > 0 && !atBottom && <button className="jump-to-latest" type="button" onClick={() => { setAtBottom(true); scrollToLatest(); }} aria-label="Scroll to the latest message"><Icon name="chevron" size={16} /></button>}
             {notice && <div className="chat-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
             <form className="composer" onSubmit={submitPrompt}>
               {uploadingAttachments && <div className="attachment-upload-progress" role="status" aria-live="polite">
@@ -490,16 +610,22 @@ export default function Home() {
                 <span className="attachment-upload-state"><span className="attachment-upload-spinner" />Processing</span>
               </div>}
               {attached.length > 0 && <div className="attachment-list">{attached.map((attachment) => <span className="attachment-chip" key={attachment.id} title={attachment.chunkCount ? `${attachment.filename} · ${attachment.chunkCount} passages${attachment.extractionMethod ? ` · read with ${EXTRACTION_METHOD_INFO[attachment.extractionMethod].label} (${EXTRACTION_METHOD_INFO[attachment.extractionMethod].summary.toLowerCase()})` : ""}` : `${attachment.filename} · ready to send`}>{attachment.kind === "image" ? "▧ " : ""}{attachment.filename}<button type="button" aria-label={`Remove ${attachment.filename}`} disabled={isSearching || uploadingAttachments} onClick={() => removeAttachment(attachment)}><Icon name="close" size={12} /><span>Remove</span></button></span>)}</div>}
-              <textarea ref={inputRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} rows={2} aria-label="Message SOR Study Assistant" placeholder="Ask anything about your resources..." disabled={loadingConversation || isSearching || uploadingAttachments} />
-              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif" multiple disabled={isSearching || loadingConversation || uploadingAttachments} onChange={(event) => void handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add PDF or image attachments" title={uploadingAttachments ? "Preparing attachments" : "Add PDFs or images (under 5 MB each)"} disabled={isSearching || loadingConversation || uploadingAttachments} onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">{uploadingAttachments ? "Preparing attachments…" : "Enter to send"}</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || uploadingAttachments || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
+              <textarea ref={inputRef} value={prompt} onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => {
+                // Desktop: Enter sends, Shift+Enter adds a line. Touch keyboards: Enter adds a line; the send button sends.
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && !window.matchMedia("(pointer: coarse)").matches) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }} rows={1} enterKeyHint="send" aria-label="Message SOR Study Assistant" placeholder="Ask anything about your resources..." disabled={loadingConversation || isSearching || uploadingAttachments} />
+              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif" multiple disabled={isSearching || loadingConversation || uploadingAttachments} onChange={(event) => void handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add PDF or image attachments" title={uploadingAttachments ? "Preparing attachments" : "Add PDFs or images (under 5 MB each)"} disabled={isSearching || loadingConversation || uploadingAttachments} onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">{uploadingAttachments ? "Preparing attachments…" : "Enter to send · Shift+Enter for a new line"}</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || uploadingAttachments || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
             </form>
             <p className="composer-caption">SOR Study Assistant can make mistakes. Check important information against your sources.</p>
           </div>
         </div>
       </section>
-      <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} />
+      <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} modal={isMobileLayout} />
       </div>
-      {settingsOpen && <div className="settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
+      {settingsOpen && <div className="settings-backdrop" inert={deleteConfirmation !== null || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
         <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
           <div className="settings-heading"><div><p className="settings-kicker">WORKSPACE PREFERENCES</p><h2 id="settings-title">AI model</h2></div><button className="settings-close" type="button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><Icon name="close" size={17} /></button></div>
           <p className="settings-description">Choose which configured model writes answers from your lecture notes.</p>

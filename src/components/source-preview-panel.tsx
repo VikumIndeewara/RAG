@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ExtractionBadge } from "@/components/extraction-badge";
 import { EXTRACTION_METHOD_INFO, type ExtractionMethod } from "@/lib/processor/extraction-methods";
 
@@ -27,7 +27,22 @@ export function SourceLink({ source, onOpen }: { source: PreviewSource; onOpen: 
   </button>;
 }
 
-export function SourcePreviewPanel({ source, onClose }: { source: PreviewSource | null; onClose: () => void }) {
+/**
+ * Desktop: a non-modal side panel. Phones (`modal`): a full-screen sheet that
+ * behaves as a dialog. Focus moves to its close button and returns to where it
+ * was on close; the page renders the chat behind it `inert`.
+ */
+export function SourcePreviewPanel({ source, onClose, modal = false }: { source: PreviewSource | null; onClose: () => void; modal?: boolean }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const isOpen = Boolean(source);
+
+  useEffect(() => {
+    if (!isOpen || !modal) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    return () => previouslyFocused?.focus?.();
+  }, [isOpen, modal]);
+
   const [loadedPreviewKey, setLoadedPreviewKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,7 +65,7 @@ export function SourcePreviewPanel({ source, onClose }: { source: PreviewSource 
   const previewKey = `${source.documentId}:${source.sourceUrl ?? "pdf"}:${source.hasSourceFile}`;
   const isLoading = previewAvailable && loadedPreviewKey !== previewKey;
 
-  return <aside className="source-preview-panel" aria-labelledby="source-preview-title">
+  return <aside className="source-preview-panel" aria-labelledby="source-preview-title" role={modal ? "dialog" : undefined} aria-modal={modal || undefined}>
       <header className="source-panel-header">
         <div className="source-panel-heading">
           <span className="source-panel-eyebrow">SOURCE PREVIEW</span>
@@ -58,7 +73,7 @@ export function SourcePreviewPanel({ source, onClose }: { source: PreviewSource 
           <p>{source.filename}{source.pageStart ? ` · page ${source.pageStart}${source.pageEnd && source.pageEnd !== source.pageStart ? `–${source.pageEnd}` : ""}` : ""}</p>
           {source.extractionMethod && <p className="source-panel-extraction"><ExtractionBadge method={source.extractionMethod} /> {EXTRACTION_METHOD_INFO[source.extractionMethod].description}</p>}
         </div>
-        <button className="source-panel-close" type="button" aria-label="Close source preview" onClick={onClose}>×</button>
+        <button ref={closeRef} className="source-panel-close" type="button" aria-label="Close source preview" onClick={onClose}>×</button>
       </header>
 
       <div className="source-panel-actions">
