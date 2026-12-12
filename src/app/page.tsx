@@ -113,6 +113,8 @@ export default function Home() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerWasOpen = useRef(false);
+  const wasLoadingConversation = useRef(false);
+  const focusBeforeModal = useRef<HTMLElement | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const chatViewVersion = useRef(0);
   const historyRequestVersion = useRef(0);
@@ -217,21 +219,43 @@ export default function Home() {
     return () => query.removeEventListener("change", update);
   }, []);
 
-  // When a conversation finishes loading, show its newest message (the list remounts, so
-  // the message-count effect above may not fire, e.g. two conversations of equal length).
+  // When an opened conversation finishes loading, show its newest message (the list remounts,
+  // so the message-count effect may not fire). Only on load completion, so scrolling up while
+  // a new chat's first answer is pending isn't overridden.
   useEffect(() => {
-    if (!loadingConversation) {
+    if (wasLoadingConversation.current && !loadingConversation) {
       setAtBottom(true);
       scrollToLatest("auto");
     }
-  }, [loadingConversation, activeConversationId, scrollToLatest]);
+    wasLoadingConversation.current = loadingConversation;
+  }, [loadingConversation, scrollToLatest]);
 
-  // Drawer focus: move into the drawer when it opens, back to the menu button when it closes.
+  const modalOpen = settingsOpen || deleteConfirmation !== null;
+
+  // Drawer focus: move into the drawer when it opens; back to the menu button when it closes,
+  // unless it closed to open a dialog (that dialog takes focus instead).
   useEffect(() => {
     if (drawerOpen) drawerCloseRef.current?.focus();
-    else if (drawerWasOpen.current) menuButtonRef.current?.focus();
+    else if (drawerWasOpen.current && !modalOpen) menuButtonRef.current?.focus();
     drawerWasOpen.current = drawerOpen;
-  }, [drawerOpen]);
+  }, [drawerOpen, modalOpen]);
+
+  // Settings and delete dialogs: focus the top-most dialog's first button; when all close,
+  // return focus to where it was (or the menu button if that control is now hidden).
+  useEffect(() => {
+    if (modalOpen) {
+      if (!focusBeforeModal.current) focusBeforeModal.current = document.activeElement as HTMLElement | null;
+      const selector = deleteConfirmation ? ".delete-confirm-dialog button" : ".settings-dialog button";
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(selector)?.focus());
+    } else if (focusBeforeModal.current) {
+      const previous = focusBeforeModal.current;
+      focusBeforeModal.current = null;
+      // e.g. the drawer's Settings button is hidden once the drawer closes.
+      const usable = previous.isConnected && !previous.closest("[inert]") &&
+        (previous.checkVisibility ? previous.checkVisibility({ checkVisibilityCSS: true }) : previous.offsetParent !== null);
+      (usable ? previous : menuButtonRef.current)?.focus();
+    }
+  }, [modalOpen, deleteConfirmation]);
 
   // Escape closes the mobile drawer.
   useEffect(() => {
@@ -476,7 +500,7 @@ export default function Home() {
         aria-label="Main navigation"
         role={drawerOpen ? "dialog" : undefined}
         aria-modal={drawerOpen || undefined}
-        inert={(isMobileLayout && !drawerOpen) || (isMobileLayout && Boolean(previewSource)) || undefined}
+        inert={(isMobileLayout && !drawerOpen) || (isMobileLayout && Boolean(previewSource)) || modalOpen || undefined}
       >
         <div className="sidebar-top">
           <div className="sidebar-brand-row">
@@ -498,7 +522,7 @@ export default function Home() {
         </div>
       </aside>
 
-      <div className={`chat-workspace${previewSource ? " source-preview-open" : ""}`} inert={drawerOpen || undefined}>
+      <div className={`chat-workspace${previewSource ? " source-preview-open" : ""}`} inert={drawerOpen || modalOpen || undefined}>
       <section className="chat-main" inert={(isMobileLayout && Boolean(previewSource)) || undefined}>
         <header className="chat-header">
           <div className="header-left">
@@ -597,7 +621,7 @@ export default function Home() {
       </section>
       <SourcePreviewPanel source={previewSource} onClose={() => setPreviewSource(null)} modal={isMobileLayout} />
       </div>
-      {settingsOpen && <div className="settings-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
+      {settingsOpen && <div className="settings-backdrop" inert={deleteConfirmation !== null || undefined} onMouseDown={(event) => { if (event.target === event.currentTarget) setSettingsOpen(false); }}>
         <section className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
           <div className="settings-heading"><div><p className="settings-kicker">WORKSPACE PREFERENCES</p><h2 id="settings-title">AI model</h2></div><button className="settings-close" type="button" onClick={() => setSettingsOpen(false)} aria-label="Close settings"><Icon name="close" size={17} /></button></div>
           <p className="settings-description">Choose which configured model writes answers from your lecture notes.</p>
