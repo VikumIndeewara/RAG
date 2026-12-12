@@ -648,7 +648,7 @@ sequenceDiagram
   Py-->>Search: 1024-vector
   Search->>DB: Vector top 100 + lexical top 100 candidates
   DB-->>Search: Union, user-scoped rows and scores
-  Search->>Search: 0.8 semantic + 0.2 normalized lexical; semantic cutoff >= 0.40
+  Search->>Search: 0.8 semantic + 0.2 normalized lexical; semantic cutoff >= 0.60
   Search-->>API: Ranked chunks with document metadata
   API-->>UI: results and relevanceThreshold
   UI->>UI: Deduplicate normalized title; page 10 at a time
@@ -840,7 +840,7 @@ All business routes run in Next.js route handlers. Session checks use Better Aut
 
 | Setting | Current value | Meaning |
 |---|---:|---|
-| `DEFAULT_RELEVANCE_THRESHOLD` | `0.40` | Semantic score cutoff; lexical overlap cannot bypass it. |
+| `DEFAULT_RELEVANCE_THRESHOLD` | `0.60` | Semantic score cutoff; lexical overlap cannot bypass it. Chosen with `npm run eval:rag`. |
 | `CANDIDATE_LIMIT` | `100` | Candidate count for vector path and separately for full-text path. |
 | `DEFAULT_RESULT_LIMIT` | `15` | Chat default. Callers may pass a limit clamped to 1–50. |
 | Semantic contribution | `0.8` | `1 - cosine_distance`, clamped to [0,1]. |

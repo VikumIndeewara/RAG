@@ -1,0 +1,254 @@
+{
+  "ranAt": "2026-12-12T08:51:26.359Z",
+  "summary": {
+    "cases": 18,
+    "hitAt1": 0.9444444444444444,
+    "hitAt3": 1,
+    "hitAt5": 1,
+    "found": 1,
+    "mrr": 0.9629629629629629,
+    "offTopicCases": 3,
+    "rejected": 1
+  },
+  "results": [
+    {
+      "id": "design-definition",
+      "question": "What is an experimental design?",
+      "rank": 3,
+      "expectedScore": 0.7434909037936811,
+      "topDocuments": [
+        "STA3033-Course Detail Form_L1",
+        "STA3033-Course Detail Form_L1",
+        "Note1_Introduction"
+      ],
+      "topScore": 0.6395927834025363
+    },
+    {
+      "id": "experiment-types",
+      "question": "What are the two types of experiments, observational and experimental studies?",
+      "rank": 1,
+      "expectedScore": 0.7353268107966668,
+      "topDocuments": [
+        "Note1_Introduction",
+        "Note1_Introduction",
+        "Note1_Introduction"
+      ],
+      "topScore": 0.7353268107966668
+    },
+    {
+      "id": "single-vs-multifactor",
+      "question": "What is the difference between single factor studies and multifactor studies?",
+      "rank": 1,
+      "expectedScore": 0.8165752182349707,
+      "topDocuments": [
+        "Note1_Introduction",
+        "Note1_Introduction",
+        "Note1_Introduction"
+      ],
+      "topScore": 0.8165752182349707
+    },
+    {
+      "id": "crd-assumptions",
+      "question": "What are the assumptions of a completely randomized design?",
+      "rank": 1,
+      "expectedScore": 0.7390257560626136,
+      "topDocuments": [
+        "Note2_CRD",
+        "Note2_CRD",
+        "Note1_Introduction"
+      ],
+      "topScore": 0.7390257560626136
+    },
+    {
+      "id": "crd-degrees-of-freedom",
+      "question": "How are the degrees of freedom broken down into treatment and error in a CRD?",
+      "rank": 1,
+      "expectedScore": 0.7395125938042939,
+      "topDocuments": [
+        "Note2_CRD",
+        "Note2_CRD",
+        "Note2_CRD"
+      ],
+      "topScore": 0.7395125938042939
+    },
+    {
+      "id": "crd-data-layout",
+      "question": "How is the data laid out for a balanced CRD with t treatments and n replications?",
+      "rank": 1,
+      "expectedScore": 0.7995731115722944,
+      "topDocuments": [
+        "Note2_CRD",
+        "Note2_CRD",
+        "Note2_CRD"
+      ],
+      "topScore": 0.7995731115722944
+    },
+    {
+      "id": "experimentwise-error-rate",
+      "question": "What is the experiment-wise error rate when making multiple comparisons?",
+      "rank": 1,
+      "expectedScore": 0.7008133291228668,
+      "topDocuments": [
+        "Note3_Multiple_Comparison",
+        "Note3_Multiple_Comparison",
+        "Note3_Multiple_Comparison"
+      ],
+      "topScore": 0.7008133291228668
+    },
+    {
+      "id": "comparing-two-treatments",
+      "question": "How do you test whether two treatment means are equal?",
+      "rank": 1,
+      "expectedScore": 0.7506403772877985,
+      "topDocuments": [
+        "Note3_Multiple_Comparison",
+        "Note3_Multiple_Comparison",
+        "Note3_Multiple_Comparison"
+      ],
+      "topScore": 0.7506403772877985
+    },
+    {
+      "id": "network-cut",
+      "question": "What is a cut separating node m from node 1 in a network?",
+      "rank": 1,
+      "expectedScore": 0.721098873484274,
+      "topDocuments": [
+        "Network_Optimization_Chapter_04",
+        "Network_Optimization_Chapter_04",
+        "Network_Optimization_Chapter_04"
+      ],
+      "topScore": 0.721098873484274
+    },
+    {
+      "id": "max-flow",
+      "question": "How do you find the maximum flow through a network?",
+      "rank": 1,
+      "expectedScore": 0.7364928690178082,
+      "topDocuments": [
+        "Network_Optimization_Chapter_04",
+        "Network_Optimization_Chapter_04",
+        "Network_Optimization_Chapter_04"
+      ],
+      "topScore": 0.7364928690178082
+    },
+    {
+      "id": "statistics-concepts",
+      "question": "What two major concepts does statistics rest on?",
+      "rank": 1,
+      "expectedScore": 0.7996245503761366,
+      "topDocuments": [
+        "Introduction to Statistics - 4 in 1",
+        "Introduction to Statistics - 4 in 1",
+        "Introduction to Statistics - 4 in 1"
+      ],
+      "topScore": 0.7996245503761366
+    },
+    {
+      "id": "role-of-statistics",
+      "question": "What is the role of statistics?",
+      "rank": 1,
+      "expectedScore": 0.6927211697531456,
+      "topDocuments": [
+        "Introduction to Statistics - 4 in 1",
+        "Introduction to Statistics - 4 in 1",
+        "Introduction to Statistics - 4 in 1"
+      ],
+      "topScore": 0.6927211697531456
+    },
+    {
+      "id": "generate-mvn",
+      "question": "How do you generate a multivariate normal random vector with a given mean vector and covariance matrix?",
+      "rank": 1,
+      "expectedScore": 0.7486136109463222,
+      "topDocuments": [
+        "Lec3",
+        "Lec3",
+        "Lec3"
+      ],
+      "topScore": 0.7486136109463222
+    },
+    {
+      "id": "mvn-linear-transform",
+      "question": "What is the moment generating function of a linear transformation of a multivariate normal vector?",
+      "rank": 1,
+      "expectedScore": 0.7031235098838806,
+      "topDocuments": [
+        "Lec3",
+        "Lec3",
+        "Lec3"
+      ],
+      "topScore": 0.7031235098838806
+    },
+    {
+      "id": "standardized-covariance",
+      "question": "How is the covariance matrix of standardized data related to the correlation matrix?",
+      "rank": 1,
+      "expectedScore": 0.7474070931804943,
+      "topDocuments": [
+        "Lec1",
+        "Lec1",
+        "Lec1"
+      ],
+      "topScore": 0.7474070931804943
+    },
+    {
+      "id": "regression-course",
+      "question": "What are the learning outcomes of the correlation and regression analysis course?",
+      "rank": 1,
+      "expectedScore": 0.7783919837007597,
+      "topDocuments": [
+        "STA3013 L1 form_2025",
+        "STA3013 L1 form_2025",
+        "REGCH1_Part1_edited"
+      ],
+      "topScore": 0.7783919837007597
+    },
+    {
+      "id": "design-course",
+      "question": "What will students be able to do after the experimental design course STA3033?",
+      "rank": 1,
+      "expectedScore": 0.7275902141791978,
+      "topDocuments": [
+        "STA3033-Course Detail Form_L1",
+        "STA3033-Course Detail Form_L1",
+        "Note1_Introduction"
+      ],
+      "topScore": 0.7275902141791978
+    },
+    {
+      "id": "intro-course",
+      "question": "What are the learning outcomes of the introductory statistics course STA1013?",
+      "rank": 1,
+      "expectedScore": 0.7525061368942261,
+      "topDocuments": [
+        "STA1013 Course Description",
+        "STA3013 L1 form_2025",
+        "STA3013 L1 form_2025"
+      ],
+      "topScore": 0.7525061368942261
+    }
+  ],
+  "offTopic": [
+    {
+      "id": "offtopic-geography",
+      "question": "What is the capital city of France?",
+      "rejected": true,
+      "topDocuments": [],
+      "topScore": null
+    },
+    {
+      "id": "offtopic-cooking",
+      "question": "How long should I boil an egg for a soft yolk?",
+      "rejected": true,
+      "topDocuments": [],
+      "topScore": null
+    },
+    {
+      "id": "offtopic-programming",
+      "question": "How do I center a div with CSS flexbox?",
+      "rejected": true,
+      "topDocuments": [],
+      "topScore": null
+    }
+  ]
+}

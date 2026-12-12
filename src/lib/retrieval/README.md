@@ -4,7 +4,7 @@
 `userId` and query; it embeds the query through the same Python `create_embeddings`
 function/model used by PDF ingestion, retrieves vector and PostgreSQL full-text
 candidates, then ranks them with an 80% semantic / 20% lexical score. The semantic
-score must meet `DEFAULT_RELEVANCE_THRESHOLD` (currently `0.40`) before a result can
+score must meet `DEFAULT_RELEVANCE_THRESHOLD` (currently `0.60`, chosen with the RAG eval: see `evals/README.md`) before a result can
 be returned, so keyword overlap alone cannot make a poor semantic match look relevant.
 Tune the cutoff against representative in-domain and out-of-domain queries before
 changing it.
