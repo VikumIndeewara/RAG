@@ -3,7 +3,10 @@ import { db } from "@/app/db/db";
 import { embedText } from "./embedding";
 import { isExtractionMethod, type ExtractionMethod } from "@/lib/processor/extraction-methods";
 
-export const DEFAULT_RELEVANCE_THRESHOLD = 0.40;
+// gemini-embedding-001 scores even unrelated text around 0.5. The RAG eval
+// (npm run eval:rag) found off-topic questions peaking at 0.56 and correct
+// sources starting at 0.69, so 0.60 rejects the former without losing the latter.
+export const DEFAULT_RELEVANCE_THRESHOLD = 0.60;
 const CANDIDATE_LIMIT = 100;
 const DEFAULT_RESULT_LIMIT = 15;
 

@@ -1,0 +1,147 @@
+{
+  "description": "Retrieval eval set. Positive cases must retrieve a chunk from one of expectedDocuments (matched by title); cases with expectNoResults must return nothing above the relevance cutoff. Run with: npm run eval:rag",
+  "cases": [
+    {
+      "id": "design-definition",
+      "question": "What is an experimental design?",
+      "expectedDocuments": [
+        "Note1_Introduction"
+      ]
+    },
+    {
+      "id": "experiment-types",
+      "question": "What are the two types of experiments, observational and experimental studies?",
+      "expectedDocuments": [
+        "Note1_Introduction"
+      ]
+    },
+    {
+      "id": "single-vs-multifactor",
+      "question": "What is the difference between single factor studies and multifactor studies?",
+      "expectedDocuments": [
+        "Note1_Introduction"
+      ]
+    },
+    {
+      "id": "crd-assumptions",
+      "question": "What are the assumptions of a completely randomized design?",
+      "expectedDocuments": [
+        "Note2_CRD"
+      ]
+    },
+    {
+      "id": "crd-degrees-of-freedom",
+      "question": "How are the degrees of freedom broken down into treatment and error in a CRD?",
+      "expectedDocuments": [
+        "Note2_CRD"
+      ]
+    },
+    {
+      "id": "crd-data-layout",
+      "question": "How is the data laid out for a balanced CRD with t treatments and n replications?",
+      "expectedDocuments": [
+        "Note2_CRD"
+      ]
+    },
+    {
+      "id": "experimentwise-error-rate",
+      "question": "What is the experiment-wise error rate when making multiple comparisons?",
+      "expectedDocuments": [
+        "Note3_Multiple_Comparison"
+      ]
+    },
+    {
+      "id": "comparing-two-treatments",
+      "question": "How do you test whether two treatment means are equal?",
+      "expectedDocuments": [
+        "Note3_Multiple_Comparison",
+        "Note2_CRD"
+      ]
+    },
+    {
+      "id": "network-cut",
+      "question": "What is a cut separating node m from node 1 in a network?",
+      "expectedDocuments": [
+        "Network_Optimization_Chapter_04"
+      ]
+    },
+    {
+      "id": "max-flow",
+      "question": "How do you find the maximum flow through a network?",
+      "expectedDocuments": [
+        "Network_Optimization_Chapter_04"
+      ]
+    },
+    {
+      "id": "statistics-concepts",
+      "question": "What two major concepts does statistics rest on?",
+      "expectedDocuments": [
+        "Introduction to Statistics - 4 in 1"
+      ]
+    },
+    {
+      "id": "role-of-statistics",
+      "question": "What is the role of statistics?",
+      "expectedDocuments": [
+        "Introduction to Statistics - 4 in 1"
+      ]
+    },
+    {
+      "id": "generate-mvn",
+      "question": "How do you generate a multivariate normal random vector with a given mean vector and covariance matrix?",
+      "expectedDocuments": [
+        "Lec3"
+      ]
+    },
+    {
+      "id": "mvn-linear-transform",
+      "question": "What is the moment generating function of a linear transformation of a multivariate normal vector?",
+      "expectedDocuments": [
+        "Lec3"
+      ]
+    },
+    {
+      "id": "standardized-covariance",
+      "question": "How is the covariance matrix of standardized data related to the correlation matrix?",
+      "expectedDocuments": [
+        "Lec1"
+      ]
+    },
+    {
+      "id": "regression-course",
+      "question": "What are the learning outcomes of the correlation and regression analysis course?",
+      "expectedDocuments": [
+        "STA3013 L1 form_2025"
+      ]
+    },
+    {
+      "id": "design-course",
+      "question": "What will students be able to do after the experimental design course STA3033?",
+      "expectedDocuments": [
+        "STA3033-Course Detail Form_L1"
+      ]
+    },
+    {
+      "id": "intro-course",
+      "question": "What are the learning outcomes of the introductory statistics course STA1013?",
+      "expectedDocuments": [
+        "STA1013 Course Description"
+      ]
+    },
+    {
+      "id": "offtopic-geography",
+      "question": "What is the capital city of France?",
+      "expectNoResults": true
+    },
+    {
+      "id": "offtopic-cooking",
+      "question": "How long should I boil an egg for a soft yolk?",
+      "expectNoResults": true
+    },
+    {
+      "id": "offtopic-programming",
+      "question": "How do I center a div with CSS flexbox?",
+      "expectNoResults": true
+    }
+  ]
+}
