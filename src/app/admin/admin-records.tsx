@@ -56,8 +56,7 @@ function useAdminList<T>(url: string, key: string) {
       }
       // A broken success body must surface as an error, not an empty list.
       const payload = await response.json() as Record<string, unknown>;
-      // Don't clear errors here: a deletion may have failed while this was loading.
-      // refresh() and retry() clear stale list errors before each new request.
+      // refresh() and retry() clear the previous list error before each request.
       if (active) setItems((payload[key] as T[]) ?? []);
     }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "Could not load the list.");
@@ -80,7 +79,13 @@ function useAdminList<T>(url: string, key: string) {
     setAttempt((value) => value + 1);
   }, []);
 
-  return { items, setItems, loading, error, setError, retry, refresh };
+  return { items, setItems, loading, error, retry, refresh };
+}
+
+/** A failed delete, kept apart from list-loading errors so a reload can't hide it. */
+function ActionError({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  if (!message) return null;
+  return <div className="admin-error admin-banner admin-list-error" role="alert"><span>{message}</span><button className="admin-cancel-button" type="button" onClick={onDismiss}>Dismiss</button></div>;
 }
 
 function ListStatus({ loading, error, retry, label }: { loading: boolean; error: string; retry: () => void; label: string }) {
@@ -115,7 +120,8 @@ async function deleteRecord(url: string) {
 }
 
 export function UsersPanel({ onChanged }: { onChanged: () => void }) {
-  const { items: users, setItems, loading, error, setError, retry, refresh } = useAdminList<AdminUser>("/api/admin/users", "users");
+  const { items: users, setItems, loading, error, retry, refresh } = useAdminList<AdminUser>("/api/admin/users", "users");
+  const [actionError, setActionError] = useState("");
 
   async function remove(target: AdminUser) {
     try {
@@ -124,7 +130,7 @@ export function UsersPanel({ onChanged }: { onChanged: () => void }) {
       refresh();
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The user could not be deleted.");
+      setActionError(cause instanceof Error ? cause.message : "The user could not be deleted.");
     }
   }
 
@@ -133,6 +139,7 @@ export function UsersPanel({ onChanged }: { onChanged: () => void }) {
       <h2 id="admin-users-title">Users</h2>
       {users && <span>{users.length.toLocaleString()} registered · {users.filter((item) => item.signedIn).length} signed in</span>}
     </div>
+    <ActionError message={actionError} onDismiss={() => setActionError("")} />
     <ListStatus loading={loading} error={error} retry={retry} label="users" />
     {!users ? null : users.length === 0 ? <p className="admin-import-empty">No users yet.</p> : (
       <ul className="admin-record-list">
@@ -159,7 +166,8 @@ export function UsersPanel({ onChanged }: { onChanged: () => void }) {
 }
 
 export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
-  const { items: documents, setItems, loading, error, setError, retry, refresh } = useAdminList<AdminDocument>("/api/admin/documents", "documents");
+  const { items: documents, setItems, loading, error, retry, refresh } = useAdminList<AdminDocument>("/api/admin/documents", "documents");
+  const [actionError, setActionError] = useState("");
   const [filter, setFilter] = useState("");
 
   const groups = useMemo(() => {
@@ -183,7 +191,7 @@ export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
       refresh();
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The document could not be deleted.");
+      setActionError(cause instanceof Error ? cause.message : "The document could not be deleted.");
     }
   }
 
@@ -193,6 +201,7 @@ export function DocumentsPanel({ onChanged }: { onChanged: () => void }) {
       {documents && <span>{documents.length.toLocaleString()} documents · {documents.filter((item) => !item.owner).length} shared</span>}
     </div>
     <input className="admin-records-filter" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter by title, file name or owner" aria-label="Filter documents" />
+    <ActionError message={actionError} onDismiss={() => setActionError("")} />
     <ListStatus loading={loading} error={error} retry={retry} label="documents" />
     {!documents ? null : groups.length === 0 ? <p className="admin-import-empty">{filter ? "No documents match the filter." : "No documents yet."}</p> : groups.map((group) => (
       <div className="admin-record-group" key={group.label + (group.detail ?? "")}>
