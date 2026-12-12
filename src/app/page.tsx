@@ -250,10 +250,14 @@ export default function Home() {
     } else if (focusBeforeModal.current) {
       const previous = focusBeforeModal.current;
       focusBeforeModal.current = null;
-      // e.g. the drawer's Settings button is hidden once the drawer closes.
-      const usable = previous.isConnected && !previous.closest("[inert]") &&
-        (previous.checkVisibility ? previous.checkVisibility({ checkVisibilityCSS: true }) : previous.offsetParent !== null);
-      (usable ? previous : menuButtonRef.current)?.focus();
+      // Fall back when the opener is gone or hidden, e.g. a deleted conversation's button,
+      // or the drawer's Settings button once the drawer closes. The menu button is only
+      // visible on mobile (or with a collapsed sidebar), so try other always-present controls.
+      const usable = (element: HTMLElement | null): element is HTMLElement => Boolean(element) && element!.isConnected &&
+        !element!.closest("[inert]") &&
+        (element!.checkVisibility ? element!.checkVisibility({ checkVisibilityCSS: true }) : element!.offsetParent !== null);
+      const fallback = [previous, menuButtonRef.current, document.querySelector<HTMLElement>(".new-chat-button"), inputRef.current].find(usable);
+      fallback?.focus();
     }
   }, [modalOpen, deleteConfirmation]);
 
