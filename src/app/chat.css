@@ -579,3 +579,123 @@ html[data-theme="dark"] .chat-app .source-panel-eyebrow { color: #e2bd81; }
 html[data-theme="dark"] .chat-app .source-preview-unavailable { color: #eee; }
 html[data-theme="dark"] .chat-app .source-preview-unavailable p,
 html[data-theme="dark"] .chat-app .source-panel-note { color: #aaa; }
+
+/* ==========================================================================
+   Responsive chat layout (patterns from ChatGPT / Claude)
+   - Composer is part of the layout, pinned to the bottom, not floating over
+     messages; it grows with its text and respects the iPhone home indicator.
+   - Readable text sizes; tables scroll sideways instead of squeezing.
+   - <= 768px: the sidebar is a slide-over drawer and the source preview is a
+     full-screen sheet; inputs are 16px so iOS doesn't zoom on focus; touch
+     targets are at least 44px.
+   ========================================================================== */
+.chat-content { justify-content: flex-start; padding: 0 24px; }
+.welcome-block { margin: auto 0; padding: 24px 0; }
+.message-list { width: min(100%, 720px); padding: 24px 0 12px; scroll-padding-bottom: 12px; }
+.composer-wrap { position: relative; right: auto; bottom: auto; left: auto; width: min(100%, 720px); flex: 0 0 auto; margin: 0 auto; padding: 8px 0 max(14px, env(safe-area-inset-bottom)); }
+.composer textarea { min-height: 26px; max-height: min(200px, 30dvh); resize: none; overflow-y: auto; font-size: 14px; line-height: 1.6; }
+
+/* Readability */
+.markdown-content { font-size: 15px; line-height: 1.7; }
+.user-message > div > p { max-width: 100%; font-size: 15px; line-height: 1.65; }
+.message-author { font-size: 12px; }
+.markdown-content pre code { font-size: 13px; }
+.markdown-content table { display: block; width: max-content; max-width: 100%; overflow-x: auto; font-size: 13px; }
+.source-markdown { font-size: 13px; }
+.welcome-eyebrow { font-size: 11px; }
+.welcome-subtitle { font-size: 14px; }
+.suggestion-row button { padding: 10px 14px; font-size: 13px; }
+.search-mode, .composer-hint { font-size: 12px; }
+.composer-caption { font-size: 11px; }
+
+/* "Jump to latest" button, shown when scrolled up */
+.jump-to-latest { position: absolute; z-index: 2; top: -44px; left: 50%; display: grid; width: 36px; height: 36px; place-items: center; border: 1px solid #e2e2e2; border-radius: 50%; background: #fff; color: #444; box-shadow: 0 4px 14px rgb(0 0 0 / 10%); cursor: pointer; transform: translateX(-50%); animation: fade-in 150ms ease both; }
+.jump-to-latest svg { transform: rotate(90deg); }
+.jump-to-latest:hover { border-color: #b7791f; color: #75490e; }
+
+/* Drawer-only controls are hidden on desktop */
+.drawer-close, .drawer-backdrop { display: none; }
+.chat-app:not(.sidebar-collapsed) .header-menu { display: none; }
+
+@media (max-width: 768px) {
+  /* Sidebar becomes an off-canvas drawer; undo the old icon-rail and collapsed styles. */
+  .chat-sidebar, .sidebar-collapsed .chat-sidebar {
+    position: fixed; z-index: 40; top: 0; bottom: 0; left: 0;
+    width: min(300px, 86vw); height: 100dvh; flex-basis: auto; align-items: stretch;
+    padding: max(16px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+    box-shadow: 0 0 40px rgb(0 0 0 / 18%);
+    transform: translateX(-105%); transition: transform 220ms ease, visibility 220ms; visibility: hidden;
+  }
+  .drawer-open .chat-sidebar { transform: translateX(0); visibility: visible; }
+  .chat-app.source-preview-open .chat-sidebar { display: flex; }
+  .sidebar-brand-row, .sidebar-collapsed .sidebar-brand-row { width: auto; flex-direction: row; gap: 8px; padding: 0 0 18px; }
+  .chat-brand, .sidebar-collapsed .chat-brand { justify-content: flex-start; }
+  .brand-word, .new-chat-button span, .sidebar-label, .nav-item span, .empty-history, .footer-brand, .footer-plan, .conversation-item span,
+  .sidebar-collapsed .brand-word, .sidebar-collapsed .new-chat-button span, .sidebar-collapsed .sidebar-label, .sidebar-collapsed .nav-item span,
+  .sidebar-collapsed .empty-history, .sidebar-collapsed .footer-brand, .sidebar-collapsed .footer-plan, .sidebar-collapsed .conversation-item span { display: revert; }
+  .new-chat-button, .nav-item, .conversation-item, .sidebar-collapsed .new-chat-button, .sidebar-collapsed .nav-item, .sidebar-collapsed .conversation-item { justify-content: flex-start; padding: 0 12px; }
+  .sidebar-footer, .sidebar-collapsed .sidebar-footer { justify-content: flex-start; padding-right: 8px; padding-left: 8px; }
+  .sidebar-toggle { display: none; }
+  .drawer-close { display: grid; margin-left: auto; }
+  .drawer-backdrop { position: fixed; z-index: 35; inset: 0; display: block; background: rgb(0 0 0 / 38%); animation: fade-in 150ms ease both; }
+
+  /* Header: the menu button opens the drawer */
+  .chat-app .header-menu { display: grid !important; margin-left: -6px; }
+  .chat-header { height: 56px; flex-basis: 56px; padding: 0 max(12px, env(safe-area-inset-left)); }
+  .breadcrumb > span, .breadcrumb > svg { display: none; }
+  .breadcrumb strong { overflow: hidden; max-width: 46vw; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Content and composer */
+  .chat-content { padding: 0 14px; }
+  .composer-wrap { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .composer { padding: 10px 10px 8px; }
+  .composer textarea { font-size: 16px; } /* 16px stops iOS Safari zooming in on focus */
+  .composer-hint { display: none; }
+  .welcome-block h1 { font-size: clamp(32px, 9vw, 42px); }
+  .chat-message { gap: 9px; padding: 14px 0; }
+  .source-markdown { margin-left: 0; }
+
+  /* Source preview: full-screen sheet */
+  .source-preview-panel {
+    position: fixed; z-index: 45; inset: 0; width: 100%; min-width: 0; height: 100dvh; flex-basis: auto;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); border-left: 0;
+  }
+
+  /* Dialogs fit small screens */
+  .settings-dialog, .delete-confirm-dialog { max-height: calc(100dvh - 36px); overflow-y: auto; }
+}
+
+/* Touch devices: no hover, so controls stay visible and targets are 44px */
+@media (pointer: coarse) {
+  .icon-button, .composer-icon, .send-button, .settings-close, .source-panel-close { min-width: 44px; min-height: 44px; }
+  .conversation-delete { width: 40px; height: 40px; opacity: 1; }
+  .new-chat-button, .nav-item, .conversation-item { min-height: 44px; }
+  .suggestion-row button { min-height: 44px; }
+}
+
+/* Dark theme for the new elements */
+.chat-app.dark-mode .jump-to-latest, html[data-theme="dark"] .chat-app .jump-to-latest { border-color: #444; background: #2a2a2a; color: #eee; }
+.chat-app.dark-mode .drawer-backdrop, html[data-theme="dark"] .chat-app .drawer-backdrop { background: rgb(0 0 0 / 55%); }
+
+/* "Log in" was near-white in the light theme (an unscoped dark-theme rule above). */
+.chat-app .auth-actions .login-link { color: #444; font-size: 13px; }
+.chat-app .auth-actions .login-link:hover { color: #75490e; }
+.chat-app.dark-mode .auth-actions .login-link, html[data-theme="dark"] .chat-app .auth-actions .login-link { color: #eee; }
+
+/* Touch keyboards: Enter adds a line, so the "Enter to send" hint would mislead. */
+@media (pointer: coarse) { .composer-hint { display: none; } .composer textarea { font-size: 16px; } }
+
+/* Tablets (iPad portrait): slimmer sidebar, icon-only resource search. */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .chat-app:not(.sidebar-collapsed) .chat-sidebar { width: 224px; flex-basis: 224px; }
+  .resource-search { width: 36px; justify-content: center; padding: 0; }
+  .resource-search span { display: none; }
+  .chat-header { padding: 0 20px; }
+}
+
+/* Tailwind's reset removes list markers; answers need their numbers and bullets back. */
+.markdown-content ol { list-style: decimal; }
+.markdown-content ul { list-style: disc; }
+.markdown-content li::marker { color: #8a6a3a; }
+/* Table cells keep whole words; the table scrolls sideways instead of squeezing. */
+.markdown-content th, .markdown-content td { min-width: 6.5em; overflow-wrap: normal; word-break: normal; }
