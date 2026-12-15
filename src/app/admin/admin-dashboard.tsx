@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/brand-logo";
 import { ExtractionSettings } from "./extraction-settings";
-import { RecordsDialog } from "./admin-records";
+import { DeleteButton, RecordsDialog } from "./admin-records";
 
 type Metrics = {
   users: number;
@@ -60,8 +60,11 @@ type ImportBatch = {
   skippedFiles: number;
   createdAt: string;
   scanNote: string | null;
+  quotaNotice: string | null;
   failures: { id: string; filename: string; folderPath: string | null; error: string | null }[];
 };
+
+const RUNNING_STATUSES = ["queued", "processing", "pausing"];
 
 const cards: { key: keyof Metrics; label: string; detail: string }[] = [
   { key: "users", label: "Users", detail: "Registered accounts" },
@@ -84,7 +87,10 @@ export function AdminDashboard() {
   const [imports, setImports] = useState<ImportBatch[]>([]);
   const [importError, setImportError] = useState("");
   const [startingImport, setStartingImport] = useState(false);
-  const [retryingBatch, setRetryingBatch] = useState("");
+  // Busy batch action, e.g. "retry:<id>", "pause:<id>" or "resume:<id>".
+  const [batchAction, setBatchAction] = useState("");
+  // Accordion state the admin set; batches not in it fall back to openByDefault.
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const loadImports = useCallback(async () => {
     const response = await fetch("/api/admin/imports", { cache: "no-store" });
@@ -168,19 +174,33 @@ export function AdminDashboard() {
     }
   }
 
-  async function retryFailed(batchId: string) {
-    setRetryingBatch(batchId);
+  async function runBatchAction(action: "retry" | "pause" | "resume", batchId: string) {
+    const fallback = { retry: "Could not retry failed PDFs.", pause: "Could not pause the import.", resume: "Could not resume the import." }[action];
+    setBatchAction(`${action}:${batchId}`);
     setImportError("");
     try {
-      const response = await fetch(`/api/admin/imports/${batchId}/retry`, { method: "POST" });
-      const payload = await response.json() as { error?: string };
+      const response = await fetch(`/api/admin/imports/${batchId}/${action}`, { method: "POST" });
+      const payload = await response.json().catch(() => ({})) as { error?: string };
       if (response.status === 401) { router.replace("/admin/login"); return; }
-      if (!response.ok) throw new Error(payload.error || "Could not retry failed PDFs.");
+      if (!response.ok) throw new Error(payload.error || fallback);
       await loadImports();
     } catch (cause) {
-      setImportError(cause instanceof Error ? cause.message : "Could not retry failed PDFs.");
+      setImportError(cause instanceof Error ? cause.message : fallback);
     } finally {
-      setRetryingBatch("");
+      setBatchAction("");
+    }
+  }
+
+  async function deleteFailedFile(batchId: string, fileId: string) {
+    setImportError("");
+    try {
+      const response = await fetch(`/api/admin/imports/${batchId}/files/${fileId}`, { method: "DELETE" });
+      const payload = await response.json().catch(() => ({})) as { error?: string };
+      if (response.status === 401) { router.replace("/admin/login"); return; }
+      if (!response.ok) throw new Error(payload.error || "Could not delete the failed PDF.");
+      await loadImports();
+    } catch (cause) {
+      setImportError(cause instanceof Error ? cause.message : "Could not delete the failed PDF.");
     }
   }
 
@@ -222,16 +242,44 @@ export function AdminDashboard() {
         </form>
         {importError && <div className="admin-error admin-banner" role="alert">{importError}</div>}
         <div className="admin-import-list" aria-live="polite">
-          {imports.length === 0 ? <p className="admin-import-empty">No Drive imports yet.</p> : imports.map((batch) => <article className="admin-import-card" key={batch.id}>
-            <div className="admin-import-heading"><div><strong>{batch.folderName}</strong><span>{new Date(batch.createdAt).toLocaleString()}</span></div><span className={`admin-import-status status-${batch.status}`}>{batch.status.replaceAll("_", " ")}</span></div>
-            <p className="admin-import-counts">{batch.indexedFiles.toLocaleString()} indexed · {batch.failedFiles.toLocaleString()} failed · {batch.skippedFiles.toLocaleString()} skipped · {batch.totalFiles.toLocaleString()} PDFs found</p>
-            {batch.scanNote && <p className="admin-import-note" role="note">{batch.scanNote}</p>}
-            {batch.totalFiles > 0 && <progress max={batch.totalFiles} value={batch.indexedFiles + batch.failedFiles + batch.skippedFiles} aria-label={`Processed ${batch.indexedFiles} of ${batch.totalFiles} PDFs`} />}
-            {batch.failures.length > 0 && <div className="admin-import-failures"><p>Failed PDFs</p><ul>{batch.failures.map((failure) => <li key={failure.id}><span>{failure.folderPath ? <><span className="admin-import-path">{failure.folderPath.replaceAll("/", " / ")} / </span>{failure.filename}</> : failure.filename}</span><small>{failure.error}</small></li>)}</ul>
-              {batch.failedFiles > batch.failures.length && <small>Showing the first {batch.failures.length} failures.</small>}
-            </div>}
-            {batch.failedFiles > 0 && !["queued", "processing"].includes(batch.status) && <button className="admin-retry-button" type="button" onClick={() => void retryFailed(batch.id)} disabled={retryingBatch === batch.id}>{retryingBatch === batch.id ? "Queueing retry…" : `Retry ${batch.failedFiles} failed PDFs`}</button>}
-          </article>)}
+          {imports.length === 0 ? <p className="admin-import-empty">No Drive imports yet.</p> : imports.map((batch, index) => {
+            const running = RUNNING_STATUSES.includes(batch.status);
+            const openByDefault = running || batch.status === "paused" || index === 0;
+            const processed = batch.indexedFiles + batch.failedFiles + batch.skippedFiles;
+            const busy = batchAction.endsWith(`:${batch.id}`);
+            const canPause = ["queued", "processing"].includes(batch.status);
+            // Shown while running (with a Pause button) and on a batch paused for the quota.
+            const showQuotaNotice = Boolean(batch.quotaNotice) && (canPause || ["pausing", "paused"].includes(batch.status));
+            return <details className="admin-import-card" key={batch.id} open={expanded[batch.id] ?? openByDefault}
+              onToggle={(event) => { const open = event.currentTarget.open; setExpanded((current) => current[batch.id] === open ? current : { ...current, [batch.id]: open }); }}>
+              <summary className="admin-import-heading">
+                <div><strong>{batch.folderName}</strong><span>{new Date(batch.createdAt).toLocaleString()} · {processed.toLocaleString()} of {batch.totalFiles.toLocaleString()} processed{batch.failedFiles > 0 ? ` · ${batch.failedFiles.toLocaleString()} failed` : ""}</span></div>
+                <span className="admin-import-badges">{showQuotaNotice && canPause && <span className="admin-import-status status-rate-limited">rate limited</span>}<span className={`admin-import-status status-${batch.status}`}>{batch.status.replaceAll("_", " ")}</span></span>
+              </summary>
+              <div className="admin-import-body">
+                <p className="admin-import-counts">{batch.indexedFiles.toLocaleString()} indexed · {batch.failedFiles.toLocaleString()} failed · {batch.skippedFiles.toLocaleString()} skipped · {batch.totalFiles.toLocaleString()} PDFs found</p>
+                {batch.scanNote && <p className="admin-import-note" role="note">{batch.scanNote}</p>}
+                {showQuotaNotice && <div className="admin-import-quota" role="alert">
+                  <p><strong>Embedding limit reached.</strong> {batch.quotaNotice}</p>
+                  {canPause && <button className="admin-retry-button" type="button" onClick={() => void runBatchAction("pause", batch.id)} disabled={busy}>{busy ? "Pausing…" : "Pause import now"}</button>}
+                </div>}
+                {batch.totalFiles > 0 && <progress max={batch.totalFiles} value={processed} aria-label={`Processed ${processed} of ${batch.totalFiles} PDFs`} />}
+                {batch.status === "pausing" && <p className="admin-import-hint">Finishing the PDFs already being indexed, then pausing.</p>}
+                {batch.status === "paused" && <p className="admin-import-hint">Paused. {Math.max(0, batch.totalFiles - processed).toLocaleString()} PDFs are waiting; resume to continue where it stopped.</p>}
+                {batch.failures.length > 0 && <div className="admin-import-failures"><p>Failed PDFs</p><ul>{batch.failures.map((failure) => <li key={failure.id}>
+                  <div><span>{failure.folderPath ? <><span className="admin-import-path">{failure.folderPath.replaceAll("/", " / ")} / </span>{failure.filename}</> : failure.filename}</span><small>{failure.error}</small></div>
+                  <DeleteButton label="Delete" warning={`Delete the import record for ${failure.filename} and its failed document entry? Retry will no longer include it.`} onConfirm={() => deleteFailedFile(batch.id, failure.id)} />
+                </li>)}</ul>
+                  {batch.failedFiles > batch.failures.length && <small>Showing the first {batch.failures.length} failures.</small>}
+                </div>}
+                <div className="admin-import-actions">
+                  {canPause && !showQuotaNotice && <button className="admin-retry-button" type="button" onClick={() => void runBatchAction("pause", batch.id)} disabled={busy}>{busy ? "Pausing…" : "Pause import"}</button>}
+                  {batch.status === "paused" && <button className="admin-retry-button" type="button" onClick={() => void runBatchAction("resume", batch.id)} disabled={busy}>{busy ? "Resuming…" : "Resume import"}</button>}
+                  {batch.failedFiles > 0 && !running && <button className="admin-retry-button" type="button" onClick={() => void runBatchAction("retry", batch.id)} disabled={busy}>{batchAction === `retry:${batch.id}` ? "Queueing retry…" : `Retry ${batch.failedFiles} failed PDFs`}</button>}
+                </div>
+              </div>
+            </details>;
+          })}
         </div>
       </section>
       <p className="admin-footnote">Counts reflect database records and may include content that has not been removed from storage.</p>

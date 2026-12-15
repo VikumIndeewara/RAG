@@ -1,4 +1,4 @@
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull } from "drizzle-orm";
 import { randomUUID, createHash } from "node:crypto";
 import { db } from "@/app/db/db";
 import { bulkImportBatches, bulkImportFiles } from "@/app/db/schemas/bulk-import-schema";
@@ -13,19 +13,39 @@ import type { ExtractionMethod } from "@/lib/processor/extraction-methods";
 const MAX_PARALLEL_PDFS = 3;
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 2_000;
+// Each /embed-batch call holds at most 64 texts (the processor's limit) and about 20,000
+// tokens, so it is roughly one provider request and fits the provider's per-minute token limit.
 const EMBEDDING_BATCH_SIZE = 64;
+const EMBEDDING_BATCH_TOKENS = 20_000;
+const MAX_QUOTA_RETRY_DELAY_MS = 60_000;
+const DAILY_QUOTA_NOTICE = "The embedding API's daily request quota is used up, so this import was paused automatically. "
+  + "Resume it after the quota resets at midnight Pacific time; it continues where it stopped.";
+const MINUTE_QUOTA_NOTICE = "The embedding API's per-minute rate limit keeps being hit, so some PDFs are failing. "
+  + "Pause this import for a few minutes, then resume it and retry the failed PDFs.";
+
+class EmbeddingQuotaError extends Error {
+  status = 429;
+  constructor(message: string, readonly quota: "minute" | "day", readonly retryAfterMs: number | null) {
+    super(message);
+  }
+}
 const DB_INSERT_BATCH_SIZE = 50;
 // Folder scan limits: the imported folder plus up to 5 levels of subfolders, at most 500 PDFs.
 const DRIVE_SCAN_LIMITS = { maxDepth: 5, maxFiles: 500 };
 
 type ExtractedChunk = { content: string; chunk_index?: number; page_numbers?: number[]; headings?: string[] };
 
-export async function processBulkDriveImport(batchId: string, retryFailedOnly = false) {
+/**
+ * Indexes a batch's PDFs. `skipFolderScan` is true for a retry or a resume, which work only on
+ * files already saved for the batch. A pause request takes effect between groups of PDFs: the
+ * ones in flight finish, the rest stay pending until the batch is resumed.
+ */
+export async function processBulkDriveImport(batchId: string, skipFolderScan = false) {
   "use workflow";
-  await setBatchStatus(batchId, "processing");
+  await markBatchProcessing(batchId);
 
   try {
-    if (!retryFailedOnly) {
+    if (!skipFolderScan) {
       // Walk the folder and its subfolders; each folder page and each save is a durable step.
       const folderId = await getBatchFolderId(batchId);
       const scan = await walkDriveFolder({
@@ -39,6 +59,10 @@ export async function processBulkDriveImport(batchId: string, retryFailedOnly = 
     }
 
     while (true) {
+      if (await pauseIfRequested(batchId)) {
+        await refreshBatchCounts(batchId);
+        return;
+      }
       const pending = await nextFiles(batchId, MAX_PARALLEL_PDFS);
       if (!pending.length) break;
       await Promise.all(pending.map(async (file) => {
@@ -121,12 +145,15 @@ async function processOneDrivePdf(fileRowId: string) {
     return { ok: true as const };
   }
 
+  // Kept across attempts so a rate-limited embedding retry does not download and extract again.
+  let sourceData: Buffer | undefined;
+  let extracted: Awaited<ReturnType<typeof extractPdf>> | undefined;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     await db.update(bulkImportFiles).set({ status: "processing", attemptCount: attempt, error: null, updatedAt: new Date() })
       .where(eq(bulkImportFiles.id, fileRowId));
     try {
-      const sourceData = await downloadDrivePdf(file.driveFileId);
-      const extracted = await extractPdf(sourceData, file.filename);
+      sourceData ??= await downloadDrivePdf(file.driveFileId);
+      extracted ??= await extractPdf(sourceData, file.filename);
       const embeddings = await generateEmbeddings(extracted.chunks.map((chunk) => chunk.content));
       if (embeddings.length !== extracted.chunks.length) throw new Error("Embedding provider returned an unexpected number of vectors.");
 
@@ -162,16 +189,45 @@ async function processOneDrivePdf(fileRowId: string) {
       await db.update(documents).set({ status: "indexed" }).where(eq(documents.id, documentId));
       await db.update(bulkImportFiles).set({ status: "indexed", documentId, error: null, updatedAt: new Date() })
         .where(eq(bulkImportFiles.id, fileRowId));
+      // Embedding works again, so an earlier quota warning no longer applies.
+      await db.update(bulkImportBatches).set({ quotaNotice: null, updatedAt: new Date() })
+        .where(and(eq(bulkImportBatches.id, file.batchId), isNotNull(bulkImportBatches.quotaNotice)));
       return { ok: true as const };
     } catch (error) {
-      const retryable = isTransientFailure(error);
+      const dailyQuota = error instanceof EmbeddingQuotaError && error.quota === "day";
+      const retryable = !dailyQuota && isTransientFailure(error);
+      if (dailyQuota && await pauseForDailyQuota(file.batchId, fileRowId)) return { ok: true as const };
       if (!retryable || attempt === MAX_ATTEMPTS) {
+        if (error instanceof EmbeddingQuotaError) {
+          await db.update(bulkImportBatches)
+            .set({ quotaNotice: dailyQuota ? DAILY_QUOTA_NOTICE : MINUTE_QUOTA_NOTICE, updatedAt: new Date() })
+            .where(eq(bulkImportBatches.id, file.batchId));
+        }
         return { ok: false as const, error: error instanceof Error ? error.message : "PDF indexing failed." };
       }
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt));
+      const delay = error instanceof EmbeddingQuotaError
+        ? Math.min(MAX_QUOTA_RETRY_DELAY_MS, Math.max(error.retryAfterMs ?? 0, 15_000 * attempt))
+        : RETRY_DELAY_MS * attempt;
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
   return { ok: false as const, error: "PDF indexing failed after retries." };
+}
+
+/**
+ * Every further PDF would fail until the daily quota resets, so the batch asks to pause and
+ * the file goes back to pending for the resume. Returns false if the batch is not running
+ * (then the file fails as usual, so the loop cannot pick it up again forever).
+ */
+async function pauseForDailyQuota(batchId: string, fileRowId: string) {
+  const pausing = await db.update(bulkImportBatches)
+    .set({ status: "pausing", quotaNotice: DAILY_QUOTA_NOTICE, updatedAt: new Date() })
+    .where(and(eq(bulkImportBatches.id, batchId), inArray(bulkImportBatches.status, ["queued", "processing", "pausing"])))
+    .returning({ id: bulkImportBatches.id });
+  if (!pausing.length) return false;
+  await db.update(bulkImportFiles).set({ status: "pending", attemptCount: 0, error: null, updatedAt: new Date() })
+    .where(eq(bulkImportFiles.id, fileRowId));
+  return true;
 }
 
 async function extractPdf(sourceData: Buffer, filename: string): Promise<{ pageCount: number | null; chunks: ExtractedChunk[]; method: ExtractionMethod }> {
@@ -186,15 +242,42 @@ async function extractPdf(sourceData: Buffer, filename: string): Promise<{ pageC
   return { chunks: payload.chunks, pageCount: Number.isInteger(payload.page_count) ? payload.page_count! : null, method };
 }
 
+/** Groups texts by count and estimated tokens (about four characters per token). */
+function embeddingGroups(texts: string[]) {
+  const groups: string[][] = [];
+  let current: string[] = [];
+  let tokens = 0;
+  for (const text of texts) {
+    const estimate = Math.floor(text.length / 4) + 1;
+    if (current.length && (current.length >= EMBEDDING_BATCH_SIZE || tokens + estimate > EMBEDDING_BATCH_TOKENS)) {
+      groups.push(current);
+      current = [];
+      tokens = 0;
+    }
+    current.push(text);
+    tokens += estimate;
+  }
+  if (current.length) groups.push(current);
+  return groups;
+}
+
 async function generateEmbeddings(texts: string[]): Promise<number[][]> {
   const embeddings: number[][] = [];
-  for (let start = 0; start < texts.length; start += EMBEDDING_BATCH_SIZE) {
+  for (const group of embeddingGroups(texts)) {
     const response = await processorFetch("/embed-batch", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ texts: texts.slice(start, start + EMBEDDING_BATCH_SIZE) }),
+      body: JSON.stringify({ texts: group }),
       signal: AbortSignal.timeout(180_000),
     });
     const payload = await response.json().catch(() => null) as { detail?: string; embeddings?: number[][] } | null;
+    if (response.status === 429) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      throw new EmbeddingQuotaError(
+        payload?.detail ?? "The embedding provider's rate limit was hit.",
+        response.headers.get("x-embedding-quota") === "day" ? "day" : "minute",
+        Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null,
+      );
+    }
     if (!response.ok) throw Object.assign(new Error(payload?.detail ?? "Embedding generation failed."), { status: response.status });
     if (!payload?.embeddings?.every((vector) => vector.length === 1024 && vector.every(Number.isFinite))) {
       throw new Error("The processor returned invalid embeddings.");
@@ -236,9 +319,20 @@ async function refreshBatchCounts(batchId: string) {
   }).where(eq(bulkImportBatches.id, batchId));
 }
 
-async function setBatchStatus(batchId: string, status: string) {
+/** Moves a queued batch to processing; leaves a pause requested meanwhile in place. */
+async function markBatchProcessing(batchId: string) {
   "use step";
-  await db.update(bulkImportBatches).set({ status, updatedAt: new Date() }).where(eq(bulkImportBatches.id, batchId));
+  await db.update(bulkImportBatches).set({ status: "processing", updatedAt: new Date() })
+    .where(and(eq(bulkImportBatches.id, batchId), eq(bulkImportBatches.status, "queued")));
+}
+
+/** Completes a requested pause and frees the active slot so another import can run. */
+async function pauseIfRequested(batchId: string) {
+  "use step";
+  const paused = await db.update(bulkImportBatches).set({ status: "paused", active: false, updatedAt: new Date() })
+    .where(and(eq(bulkImportBatches.id, batchId), eq(bulkImportBatches.status, "pausing")))
+    .returning({ id: bulkImportBatches.id });
+  return paused.length > 0;
 }
 
 async function finishBatch(batchId: string) {

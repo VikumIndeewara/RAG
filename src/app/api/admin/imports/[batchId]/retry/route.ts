@@ -17,14 +17,14 @@ export async function POST(_request: Request, { params }: RouteContext) {
   const { batchId } = await params;
   const [batch] = await db.select().from(bulkImportBatches).where(eq(bulkImportBatches.id, batchId)).limit(1);
   if (!batch) return Response.json({ error: "Import batch not found." }, { status: 404 });
-  if (batch.status === "processing" || batch.status === "queued") {
+  if (["queued", "processing", "pausing"].includes(batch.status)) {
     return Response.json({ error: "This batch is already running." }, { status: 409 });
   }
   if (batch.failedFiles === 0) return Response.json({ error: "This batch has no failed PDFs to retry." }, { status: 409 });
 
   let workflowStarted = false;
   try {
-    await db.update(bulkImportBatches).set({ status: "queued", active: true, updatedAt: new Date() })
+    await db.update(bulkImportBatches).set({ status: "queued", active: true, quotaNotice: null, updatedAt: new Date() })
       .where(eq(bulkImportBatches.id, batchId));
     await db.update(bulkImportFiles).set({ status: "pending", error: null, updatedAt: new Date() })
       .where(and(eq(bulkImportFiles.batchId, batchId), eq(bulkImportFiles.status, "failed")));

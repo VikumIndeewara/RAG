@@ -815,13 +815,13 @@ sequenceDiagram
 
 ### C. Embedding generation
 
-PDF ingestion sends a batch of texts directly to `create_embeddings` in Python. Query embedding travels through Next's `embedText()` to `POST {PDF_PROCESSOR_URL}/embed` (always the pypdf processor, so queries don't depend on the Docling PC being online), and Python embeds a one-item list with the same model. The Drive import calls `/extract-pdf` (chunks without vectors) and then `/embed-batch`, both inside the same per-file step. Ingestion batches 64 strings; Gemini requests set `output_dimensionality=1024` and the vectors are re-normalized. Count and 1,024 dimensions are verified in Python and again in TypeScript.
+PDF ingestion sends a batch of texts directly to `create_embeddings` in Python. Query embedding travels through Next's `embedText()` to `POST {PDF_PROCESSOR_URL}/embed` (always the pypdf processor, so queries don't depend on the Docling PC being online), and Python embeds a one-item list with the same model. The Drive import calls `/extract-pdf` (chunks without vectors) and then `/embed-batch`, both inside the same per-file step. Each Gemini call is one `batchEmbedContents` request of at most 100 texts and about 20,000 estimated tokens (four characters per token); the Drive import also groups its `/embed-batch` calls by the same token estimate, at most 64 texts each. Gemini requests set `output_dimensionality=1024` and the vectors are re-normalized. Count and 1,024 dimensions are verified in Python and again in TypeScript.
 
 Retry boundaries:
 
-- **Inside the processor:** with `EMBEDDING_PROVIDER=gemini`, each Gemini embedding request is tried up to 4 times on a timeout, a 429 or a 5xx response. This applies to query embeddings (`/embed`) and ingestion (`/process-pdf`, `/embed-batch`).
+- **Inside the processor:** with `EMBEDDING_PROVIDER=gemini`, a process-wide sliding-window limiter keeps requests under `EMBEDDING_RPM` (default 100) and `EMBEDDING_TPM` (default 30,000), using 90% of each; document embedding may use only 75% of the token budget so search queries still get through during an import. A call waits up to 75 seconds (queries: 20) for room, then answers HTTP 429. Each request is tried up to 4 times on a timeout, a per-minute 429 (waiting at least Google's `retryDelay`) or a 5xx. A per-day 429 is not retried. Quota 429s reach the caller as HTTP 429 with `X-Embedding-Quota: minute` or `day` and, when known, `Retry-After`. This applies to query embeddings (`/embed`) and ingestion (`/process-pdf`, `/embed-batch`). The limiter counts one process only; several processor instances sharing one key each get the full budget.
 - **In Next.js:** the query-embedding call times out at 60 seconds and isn't retried.
-- **Drive import:** each file gets up to 3 attempts in total for transient failures. An attempt covers the whole file (download, extraction, embedding and database writes), so a failed embedding also repeats the download and extraction.
+- **Drive import:** each file gets up to 3 attempts in total for transient failures. A retry reuses the downloaded and extracted PDF, so only embedding and the database writes repeat. A per-minute quota 429 waits 15–60 seconds before the next attempt; a per-day quota 429 is not retried: the file goes back to pending and the batch pauses itself (`pausing`, then `paused` once the PDFs in flight finish), so a resume after the reset continues without a retry. A per-minute 429 that fails a file sets the batch's `quota_notice`, which the dashboard shows with a Pause button; the daily one sets it too, shown on the paused batch; the next PDF that indexes clears it, as do resume and retry.
 
 ```mermaid
 sequenceDiagram
@@ -1297,6 +1297,7 @@ Potential bottlenecks: the free-tier pypdf host is slow to wake and has little m
 | `NEXT_PUBLIC_SENTRY_DSN` | Enables Sentry error reporting when set; empty in development and CI. |
 | `GEMINI_API_KEY` (processors) | The Python processors also need it, for embeddings. Set it in both the Next.js and the processor environments. |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | Python processors only (embedding provider and model); not part of the Next.js environment. |
+| `EMBEDDING_RPM`, `EMBEDDING_TPM`, `EMBEDDING_MAX_BATCH_TOKENS`, `EMBEDDING_MAX_BATCH_TEXTS` | Python processors only: the Gemini per-minute request and token limits to pace under (defaults 100 and 30,000, the free tier) and the per-request batch caps (defaults 20,000 tokens and 100 texts). |
 
 Python-specific values (`PDF_PROCESSOR_TOKEN`, `GEMINI_API_KEY`, `EMBEDDING_*`) are read with `os.getenv` and are not validated by the Next.js `serverEnv` schema. The Docling URL isn't an environment variable: it's stored in `app_settings` from the admin dashboard, because the quick-tunnel URL changes on every start.
 
