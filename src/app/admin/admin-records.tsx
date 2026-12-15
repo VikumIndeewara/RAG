@@ -95,7 +95,7 @@ function ListStatus({ loading, error, retry, label }: { loading: boolean; error:
 }
 
 /** Two-step delete: the first click asks for confirmation, the second deletes. */
-function DeleteButton({ label, warning, onConfirm }: { label: string; warning: string; onConfirm: () => Promise<void> }) {
+export function DeleteButton({ label, warning, onConfirm }: { label: string; warning: string; onConfirm: () => Promise<void> }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!confirming) {

@@ -15,6 +15,8 @@ export const bulkImportBatches = pgTable("bulk_import_batches", {
   workflowRunId: text("workflow_run_id"),
   // Set when the folder scan hit a limit (depth or file count), shown in the admin dashboard.
   scanNote: text("scan_note"),
+  // Set while the embedding provider's quota is used up; tells the admin to pause the import.
+  quotaNotice: text("quota_notice"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => [

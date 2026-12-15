@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from embeddings import create_embeddings
+from embeddings import EmbeddingQuotaError, create_embeddings
 from pypdf_extractor import extract
 
 # Reported by GET / and every extraction response. The Docling service lives in
@@ -33,6 +33,14 @@ async def convert_pdf(path: str) -> tuple[int, list[dict]]:
         return await run_in_threadpool(extract, path)
 
 
+def quota_exceeded(error: EmbeddingQuotaError) -> HTTPException:
+    """HTTP 429 for a used-up embedding quota. X-Embedding-Quota says which one: "minute" or "day"."""
+    headers = {"X-Embedding-Quota": error.kind}
+    if error.retry_after:
+        headers["Retry-After"] = str(max(1, round(error.retry_after)))
+    return HTTPException(status_code=429, detail=str(error), headers=headers)
+
+
 def require_processor_token(x_processor_token: str = Header(default="")):
     """Reject callers that do not present the shared secret. Fails closed when unset."""
     if len(PROCESSOR_TOKEN) < 32:
@@ -56,6 +64,8 @@ def home():
 async def embed_query(request: EmbedRequest):
     try:
         vectors = await create_embeddings([request.text], task="query")
+    except EmbeddingQuotaError as error:
+        raise quota_exceeded(error) from error
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     return {"embedding": vectors[0]}
@@ -113,6 +123,8 @@ async def process_pdf(file: UploadFile = File(...)):
 
     except HTTPException:
         raise
+    except EmbeddingQuotaError as e:
+        raise quota_exceeded(e) from e
     except Exception as e:
         if isinstance(e, RuntimeError) and (
             str(e).startswith("OPENAI_API_KEY") or
@@ -163,5 +175,7 @@ async def extract_pdf(file: UploadFile = File(...)):
 async def embed_batch(request: EmbedBatchRequest):
     try:
         return {"embeddings": await create_embeddings(request.texts)}
+    except EmbeddingQuotaError as error:
+        raise quota_exceeded(error) from error
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error

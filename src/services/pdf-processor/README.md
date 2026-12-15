@@ -45,8 +45,10 @@ readable text returns 422.
 | `GEMINI_API_KEY` | yes (Gemini provider) | - |
 | `EMBEDDING_PROVIDER` | no | `gemini` |
 | `EMBEDDING_MODEL` | no | `gemini-embedding-001` |
+| `EMBEDDING_RPM` | no | `100` (Gemini requests per minute to stay under) |
+| `EMBEDDING_TPM` | no | `30000` (Gemini tokens per minute to stay under) |
 
-Dev and production share one database, so **both processors must use the same
+Both processors write vectors to the same database, so **they must use the same
 embedding model** (`EMBEDDING_PROVIDER` and `EMBEDDING_MODEL`). Vectors from different models can't be compared, and mixing
 them breaks search. `EMBEDDING_PROVIDER=openai-compatible` (with
 `EMBEDDING_BASE_URL`, `EMBEDDING_MODEL`, `EMBEDDING_API_KEY`) is only for

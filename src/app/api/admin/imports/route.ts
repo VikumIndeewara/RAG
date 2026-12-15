@@ -49,7 +49,7 @@ export async function POST(request: Request) {
 
   try {
     const [activeBatch] = await db.select({ id: bulkImportBatches.id }).from(bulkImportBatches)
-      .where(inArray(bulkImportBatches.status, ["queued", "processing"])).limit(1);
+      .where(inArray(bulkImportBatches.status, ["queued", "processing", "pausing"])).limit(1);
     if (activeBatch) return Response.json({ error: "A Drive import is already running. Wait for it to finish before starting another." }, { status: 409 });
     const folderName = await getDriveFolderName(folderId);
     const batchId = randomUUID();
