@@ -1,17 +1,23 @@
 # SOR Study Assistant — Software Architecture
 
-> Reverse-engineered from the repository source as inspected on 2026-12-08. This document describes the checked-in implementation, not a target architecture. Runtime database state, deployed infrastructure, production environment values, and any external services not represented in this repository were not inspected. No secret values are included.
+> Reverse-engineered from the repository source, first on 2026-12-08 and last updated on 2026-12-13 (through PR #23: Drive subfolder import and service-account key handling). This document describes the checked-in implementation, not a target architecture. Deployment facts come from the CI workflows, Dockerfiles, README and docs in the repository; production environment values are not included. No secret values are included.
 
 ## 1. Project overview
 
 SOR Study Assistant is a user-scoped study assistant for Statistics and Operations Research (SOR) course materials. Its core path is: ingest PDF course notes, split and embed their contents, retrieve relevant passages for a query, and generate a grounded answer with source references. The system prompt in `src/lib/ai/answer.ts` identifies the intended domain as the SOR course at the University of Peradeniya and restricts answers to statistics, operations research, mathematics, and computer science.
 
-The application supports two related document flows:
+The application supports three related document flows:
 
 1. **Workspace resources:** PDFs up to 20 MiB are processed, stored in PostgreSQL, and searchable across later chats and the resource-search page.
-2. **Chat attachments:** PDFs and JPEG/PNG/WebP/GIF images smaller than 5 MiB are attached to a conversation. PDFs are chunked and embedded separately from workspace documents; images are stored as bytes and sent to a vision-capable model.
+2. **Shared library (Google Drive bulk import):** an administrator imports every PDF in a shared Google Drive folder, including subfolders up to 5 levels deep and at most 500 PDFs per import. These documents have `user_id = NULL` and are searchable by every signed-in user.
+3. **Chat attachments:** PDFs and JPEG/PNG/WebP/GIF images smaller than 5 MiB are attached to a conversation. PDFs are chunked and embedded separately from workspace documents; images are stored as bytes and sent to a vision-capable model.
 
-The audience and roles visible in code are authenticated individual users. There is no role/tenant hierarchy, administrator UI, or public resource-sharing model. User ownership is the central data-isolation boundary.
+There are two roles:
+
+- **Signed-in users:** they see their own documents plus the shared library, and only their own conversations and attachments. User ownership is the central data-isolation boundary.
+- **The administrator:** a single account configured by environment variables (`ADMIN_USERNAME`, `ADMIN_PASSWORD`), separate from Better Auth users. It signs in at `/admin/login` with an HMAC-signed cookie, and can see usage metrics, list and delete users and documents, run Drive imports and choose the PDF extractor.
+
+There is no tenant hierarchy or per-document sharing beyond "own" and "shared with everyone".
 
 ### Main capabilities found
 
@@ -23,17 +29,22 @@ The audience and roles visible in code are authenticated individual users. There
 - Conversation-scoped PDF and image attachments, with attachment-specific retrieval and image context.
 - User-controlled AI model selection in settings, though the API currently exposes only one selectable primary model.
 - Conversation deletion (one or all), inline PDF source preview, and private PDF byte-range delivery.
+- Self-service account deletion from the profile page (Better Auth `deleteUser`), removing everything the user owns.
+- Two PDF extractors with the same API: an always-on **pypdf** processor, and an optional **Docling** processor (layout, tables, OCR) that an administrator runs on their own computer behind a Cloudflare tunnel. Docling is used when it's preferred and online; otherwise uploads fall back to pypdf automatically.
+- An admin dashboard: usage metrics and database storage meter, user and document lists with delete (in pop-up dialogs), Google Drive bulk import with progress and retry of failed files, and extractor settings.
+- Production safeguards: per-user and per-IP rate limits, a global daily AI question cap, a public `/api/health` endpoint, privacy-scrubbed Sentry error reporting, and cross-user ownership tests in CI.
+- A responsive UI for phone, tablet and desktop: navigation drawer, account menu (Profile, Sign out), full-screen source sheet on phones, keyboard-accessible dialogs.
 - Persistent light/dark theme choice in browser local storage.
 
 ### Boundaries and architectural style
 
-The project is a small **Next.js App Router monolith with route-handler APIs**, a shared Drizzle/PostgreSQL data layer, and a separate Python/FastAPI processing service. Business orchestration is mostly in API route handlers and focused `src/lib` modules. There is no message broker, worker queue, dedicated repository layer, or general-purpose service bus. PDF processing and chat generation run synchronously within HTTP request lifetimes.
+The project is a small **Next.js App Router monolith with route-handler APIs**, a shared Drizzle/PostgreSQL data layer, and two separate Python/FastAPI processing services (pypdf and Docling). Business orchestration is mostly in API route handlers and focused `src/lib` modules. User uploads, chat attachments and chat generation run synchronously within HTTP request lifetimes. The one long-running job, the Google Drive bulk import, runs as a durable **Vercel Workflow** (`src/workflows/bulk-drive-import.ts`): each Drive listing, save and PDF is a retryable step. There is no message broker, separate worker fleet, dedicated repository layer or general-purpose service bus.
 
-The relational database also acts as the vector store using pgvector. The original workspace PDF and image attachment bytes are stored in PostgreSQL `bytea`; there is no object-storage integration in the checked-in implementation. The Python processor calls an OpenAI-compatible embeddings API (local by default, optionally OpenAI according to the processor README/configuration).
+The relational database also acts as the vector store using pgvector. The original workspace PDF and image attachment bytes are stored in PostgreSQL `bytea`; there is no object-storage integration. Both processors create 1,024-dimension embeddings with Gemini `gemini-embedding-001` by default, so search works the same whichever processor indexed a document.
 
 ## 2. Technology stack
 
-Versions below are from `package.json`; ranges are shown as declared. Python dependencies are unpinned in `src/services/pdf-processor/requirements.txt`.
+Versions below are from `package.json`; ranges are shown as declared. Python dependencies are pinned in each processor's `requirements.txt` (`src/services/pdf-processor/` and `src/services/pdf-processor-lite/`), and both images use `python:3.12-slim`.
 
 | Category | Technology | Version/configuration | Use in this application |
 |---|---|---|---|
@@ -42,27 +53,32 @@ Versions below are from `package.json`; ranges are shown as declared. Python dep
 | Styling | Tailwind CSS | `4.3.3` | Imported in `globals.css`; most page design is custom CSS. |
 | CSS bundling | `@tailwindcss/turbopack` | `4.3.3` | Turbopack CSS loader configured in `next.config.ts`. |
 | Language | TypeScript | `^5` | Application, API, schema, and provider code. |
-| Language | Python | Runtime version not declared | PDF processing and embeddings service. |
-| API service | FastAPI, Uvicorn, Pydantic, python-multipart | Unpinned / transitive | PDF processor endpoints, validation, multipart upload. Requirements list `fastapi`, `uvicorn[standard]`, `python-multipart`, `openai`. |
-| PDF parsing | Docling `DocumentConverter` | Not pinned or listed in requirements | Converts temporary uploaded PDF files to Docling documents. Imported by `src/services/pdf-processor/parser.py` and `main.py`. |
-| Chunking | Docling `HybridChunker`, `docling_core` | Not pinned or listed in requirements | Structure-aware chunks, contextualization, page provenance and headings. |
-| Tokenization | `tiktoken` | Not pinned or listed in requirements | Supplies the tokenizer configured with the `text-embedding-3-small` encoding and a 1,000-token chunk target. |
-| Python AI client | OpenAI Python SDK (`openai`) | Unpinned | Async OpenAI-compatible embedding requests in `embeddings.py`. |
-| Database | PostgreSQL | Hosted provider not verified; Neon driver used | Auth, documents, chunks, conversations, messages, attachments. |
+| Language | Python | 3.12 (Docker base image `python:3.12-slim`) | PDF processing and embeddings services. |
+| API service | FastAPI, Uvicorn, python-multipart | `0.165.0`, `0.55.0`, `0.0.34` | Processor endpoints (`/`, `/process-pdf`, `/extract-pdf`, `/embed`, `/embed-batch`), multipart upload, `X-Processor-Token` check. |
+| PDF parsing (full) | Docling | `2.154.0` | Layout, tables and OCR in `src/services/pdf-processor/` (Docker image with models baked in at build time). |
+| PDF parsing (lite) | pypdf | `7.3.1` | Text-only extraction in `src/services/pdf-processor-lite/`; small enough for a 512 MB host. |
+| Chunking | Docling `HybridChunker` / lite token chunker | Docling: 1,000-token target; lite: 500-token chunks | Structure-aware chunks with headings and pages (Docling); line-based chunks with page numbers (lite). |
+| Tokenization | `tiktoken` | `0.14.0` | Counts tokens with the `text-embedding-3-small` encoding for chunk sizing in both processors. |
+| Python AI clients | `google-genai`, `openai` | `3.8.0`, `3.62.2` | Gemini embeddings (default); OpenAI-compatible embeddings as an alternative provider. |
+| Background jobs | Vercel Workflow (`workflow`) | `^5.9.0`; `withWorkflow` in `next.config.ts` | Durable Google Drive bulk import: each step retries independently and resumes after restarts. |
+| Error tracking | Sentry (`@sentry/nextjs`) | `11.27.0` | Server and client error reporting when `NEXT_PUBLIC_SENTRY_DSN` is set; personal data is scrubbed before sending. |
+| Google Drive | Drive API v3 over `fetch` | Service-account JWT (RS256) signed with `node:crypto` | Lists folders and downloads PDFs for bulk import; read-only scope. |
+| Database | PostgreSQL on Neon | Separate production and dev branches | Auth, documents, chunks, conversations, messages, attachments, imports, settings, rate-limit events. |
 | Vector search | pgvector | PostgreSQL extension `vector` | `vector(1024)` columns, cosine distance, HNSW indexes. |
 | Database access | Drizzle ORM | `^1.0.0-rc.6` | Typed schemas, relational queries, raw parameterized SQL for hybrid retrieval and byte ranges. |
-| Serverless DB driver | `@neondatabase/serverless` | `^1.2.1` | Used via `drizzle-orm/neon-http`; indicates a Neon-compatible HTTP database connection. Actual deployment is not verified. |
+| Serverless DB driver | `@neondatabase/serverless` | `^1.2.1` | Used via `drizzle-orm/neon-http` for Neon's HTTP connection. |
 | Schema/migrations | Drizzle Kit | `^1.0.0-rc.6` | Configured with `drizzle.config.ts`; scripts expose migrate, generate, push, and studio. Migration layout has caveats documented below. |
 | Authentication | Better Auth | `^1.7.28` | Database-backed sessions/accounts, OAuth providers, Next.js route handler integration, React session client. |
 | Input/config validation | Zod and `@t3-oss/env-nextjs` | `^4.6.7`, `^0.13.11` | Validates server environment variables. Request validation is mostly hand-written in route handlers. |
 | LLM API | Groq OpenAI-compatible Chat Completions | Fixed URL in `src/lib/ai/models.ts`; primary `openai/gpt-oss-120b` | Answer generation, query rewriting, conversation summarization. Accessed with `fetch`, not an SDK. |
 | LLM API | Gemini OpenAI-compatible endpoint | Fixed Google Generative Language URL; fallback `gemini-3.8-flash` | Automatic fallback and current image-answer path. Accessed with `fetch`. |
-| Embedding API | OpenAI-compatible Embeddings API | Default `http://localhost:1235/v1`; default model `text-embedding-qwen3-embedding-0.6b` | Used by the Python service for ingestion and query embeddings. `text-embedding-3-small` is an alternate documented configuration. |
+| Embedding API | Gemini `gemini-embedding-001` | `EMBEDDING_PROVIDER=gemini` (default), 1,024 dimensions, re-normalized after truncation | Used by both processors for ingestion and query embeddings. `EMBEDDING_PROVIDER=openai-compatible` switches to an OpenAI-compatible endpoint (e.g. a local LM Studio model); every stored vector must come from the same model. |
 | Markdown | `react-markdown`, `remark-gfm` | `^10.1.0`, `^4.0.1` | Assistant response rendering and GitHub-flavored Markdown. |
 | Math rendering | `remark-math`, `rehype-katex`, KaTeX | `^6.0.1`, `^7.0.1`, `^0.19.1` | Markdown math parsing and KaTeX rendering. Delimiters `\(...\)` and `\[...\]` are normalized in `markdown-content.tsx`. |
 | Browser/API transport | Fetch, `XMLHttpRequest`, `FormData` | Browser built-ins | JSON APIs, multipart uploads, and progress reporting for the workspace upload screen. |
-| OAuth integrations | Google, GitHub | Credentials are optional server env | OAuth only; enabled conditionally in `src/lib/auth.ts`. |
-| Hosting/deployment | Not verified | No checked-in Docker, Compose, Kubernetes, CI/CD, or hosting manifest found | README contains generic Next/Vercel onboarding text, not proof of an actual deployment. |
+| OAuth integrations | Google, GitHub | Credentials are optional server env | OAuth only; enabled conditionally in `src/lib/auth/auth.ts`. |
+| Hosting/deployment | Vercel (Next.js), Render (pypdf processor), Docker Hub images | `Dockerfile` per processor; images built and pushed by `.github/workflows/processor-image.yml` | Production on Vercel with a preview deployment per PR. The Docling image runs on an administrator's computer behind a Cloudflare quick tunnel (`scripts/docling.ps1`, `docs/DOCLING_LOCAL_SETUP.md`). |
+| CI | GitHub Actions | `.github/workflows/ci.yml`, `processor-image.yml` | Typecheck, lint, unit tests, ownership tests against a test database, Next build, Python syntax check, processor image build and smoke test. CodeRabbit reviews pull requests. |
 
 ### Other direct development dependencies
 
@@ -70,10 +86,9 @@ Versions below are from `package.json`; ranges are shown as declared. Python dep
 
 ### Provider/model details
 
-- The active embedding implementation is `src/services/pdf-processor/embeddings.py`. It reads `EMBEDDING_BASE_URL`, `EMBEDDING_API_KEY`, `OPENAI_API_KEY`, and `EMBEDDING_MODEL`; requests 1,024 dimensions for all vectors and only sends a `dimensions` request option when the model name is exactly `text-embedding-3-small`.
-- The default embedding endpoint is local LM Studio-compatible at port 1235; the fallback API key string `lm-studio` is a local compatibility placeholder, not a checked-in credential.
-- `src/services/pdf-processor/embeddings101.py` contains a fully commented earlier provider-selection implementation. It is inactive. Its `EMBEDDING_PROVIDER` switch should not be mistaken for current functionality.
-- LLM calls use OpenAI-compatible request/response shapes. The provider URLs and model IDs are hard-coded in `src/lib/ai/models.ts`.
+- The active embedding implementation is `embeddings.py`, identical in both processors (CI checks that the lite copy matches). `EMBEDDING_PROVIDER` selects `gemini` (default; `GEMINI_API_KEY` or `GOOGLE_API_KEY`, model `EMBEDDING_MODEL` defaulting to `gemini-embedding-001`, 1,024-dimension output re-normalized because Gemini only normalizes full 3,072-dimension vectors; each request is tried up to 4 times on a timeout, 429 or 5xx) or `openai-compatible` (an OpenAI-compatible endpoint at `EMBEDDING_BASE_URL`, default local LM Studio at port 1235 with model `text-embedding-qwen3-embedding-0.6b`; the `lm-studio` key string is a local placeholder, not a credential).
+- `src/services/pdf-processor/embeddings101.py` is a fully commented earlier implementation and is inactive.
+- LLM calls use OpenAI-compatible request/response shapes. The provider URLs and model IDs (`openai/gpt-oss-120b` on Groq, `gemini-3.8-flash` fallback) are hard-coded in `src/lib/ai/models.ts`.
 
 ## 3. System architecture
 
@@ -82,29 +97,42 @@ Versions below are from `package.json`; ranges are shown as declared. Python dep
 ```mermaid
 flowchart LR
   U[Student browser]
-  N[Next.js App Router UI and API]
+  A[Admin browser]
+  N[Next.js App Router UI and API on Vercel]
+  W[Vercel Workflow: Drive import]
   BA[Better Auth]
-  DB[(PostgreSQL with pgvector)]
-  P[FastAPI PDF processor]
-  E[OpenAI-compatible embedding endpoint]
+  DB[(Neon PostgreSQL with pgvector)]
+  P[pypdf processor on Render]
+  D[Docling processor on admin PC via Cloudflare tunnel]
+  E[Gemini embeddings]
   G[Groq Chat Completions]
   GE[Gemini OpenAI-compatible endpoint]
   O[Google and GitHub OAuth]
+  GD[Google Drive API]
+  S[Sentry]
 
   U -->|Pages, JSON, multipart| N
+  A -->|Admin cookie| N
   U -->|OAuth sign-in| BA
   N --> BA
   BA <--> DB
   BA <--> O
   N <--> DB
-  N -->|/process-pdf and /embed| P
-  P -->|embeddings.create| E
+  N -->|/process-pdf, /embed| P
+  N -.->|when preferred and online| D
+  N -->|start import| W
+  W --> GD
+  W -->|/extract-pdf, /embed-batch| P
+  W -.-> D
+  W --> DB
+  P --> E
+  D --> E
   N -->|answer, rewrite, summary| G
   N -->|fallback or image answer| GE
-  P -. returns chunks and vectors .-> N
+  N -.->|scrubbed errors| S
 ```
 
-The browser does not call PostgreSQL, Groq, Gemini, or the embedding endpoint directly. It calls Next.js endpoints; server routes enforce session and ownership checks, call libraries, and persist results. The Python service is a separate process reached over HTTP.
+The browser does not call PostgreSQL, Groq, Gemini, Google Drive or the processors directly. It calls Next.js endpoints; server routes enforce session, admin and ownership checks, call libraries, and persist results. The processors are separate services reached over HTTPS with a shared `X-Processor-Token`.
 
 ### Component interaction diagram
 
@@ -115,6 +143,7 @@ flowchart TB
     Search[Resource search page]
     Upload[Upload page]
     AuthUI[Auth and profile pages]
+    AdminUI[Admin dashboard]
     Preview[Markdown and source preview components]
   end
 
@@ -126,18 +155,33 @@ flowchart TB
     Memory[Conversation memory and rewrite modules]
     Answer[Grounded answer module]
     PDFStore[Private PDF range storage module]
+    Extraction[Extractor selection and fallback]
+    RateLimit[Rate limiter]
+    AdminAuth[Admin session check]
+    Workflow[Drive import workflow]
     ORM[Drizzle database client]
   end
 
-  DB[(Neon-compatible PostgreSQL and pgvector)]
-  Processor[FastAPI PDF processor]
-  Embed[Embedding API]
+  DB[(Neon PostgreSQL and pgvector)]
+  Processor[pypdf or Docling processor]
+  Embed[Gemini embeddings]
   LLM[Groq and Gemini]
+  Drive[Google Drive API]
 
   Chat --> Routes
   Search --> Routes
   Upload --> Routes
+  AdminUI --> Routes
   AuthUI --> Auth
+  Routes --> RateLimit
+  Routes --> AdminAuth
+  Routes --> Extraction
+  Routes --> Workflow
+  Extraction --> Processor
+  Workflow --> Drive
+  Workflow --> Extraction
+  Workflow --> ORM
+  RateLimit --> ORM
   Preview --> Routes
   Routes --> Auth
   Routes --> Retrieval
@@ -163,40 +207,63 @@ flowchart TB
 
 | Component | Responsibility | Evidence |
 |---|---|---|
-| App Router UI | Chat, search, upload, OAuth entry, profile, responsive previews and local UI state | `src/app/page.tsx`, `src/app/resources/search/resource-search-page.tsx`, `src/app/upload/upload-page.tsx`, `src/app/auth/page.tsx`, `src/app/profile/page.tsx` |
-| API route handlers | Authenticate requests, validate payloads, coordinate DB/service calls, return JSON or PDF bytes | `src/app/api/**/route.ts` |
-| Auth | Better Auth instance with Drizzle adapter, conditional Google/GitHub providers, Next cookie plugin | `src/lib/auth.ts`; route adapter `src/app/api/auth/[...all]/route.ts` |
-| Retrieval | Query vectorization, semantic and lexical candidate generation, weighted ranking, metadata shaping | `src/lib/retrieval/embedding.ts`, `src/lib/retrieval/search.ts` |
+| App Router UI | Chat, search, upload, OAuth entry, profile with account deletion, admin dashboard, responsive previews and local UI state | `src/app/page.tsx`, `src/app/resources/search/resource-search-page.tsx`, `src/app/upload/upload-page.tsx`, `src/app/auth/page.tsx`, `src/app/profile/page.tsx`, `src/app/admin/*` |
+| API route handlers | Authenticate requests, rate-limit, validate payloads, coordinate DB/service calls, return JSON or PDF bytes | `src/app/api/**/route.ts` |
+| Auth | Better Auth instance with Drizzle adapter, conditional Google/GitHub providers, Next cookie plugin, `deleteUser` enabled | `src/lib/auth/auth.ts`, `auth-client.ts`; route adapter `src/app/api/auth/[...all]/route.ts` |
+| Admin auth | Env-configured credentials, HMAC-signed 8-hour `sor-admin-session` cookie (httpOnly, sameSite strict, secure in production), constant-time comparisons | `src/lib/auth/admin-auth.ts`, `admin-request.ts` |
+| Rate limiting | Postgres-backed sliding windows via the `consume_rate_limit` SQL function; per user or hashed IP, plus a global daily AI question cap | `src/lib/rateLimit/rate-limit.ts` |
+| Retrieval | Query vectorization, semantic and lexical candidate generation, weighted ranking, metadata shaping; includes the user's own and shared (`user_id IS NULL`) documents | `src/lib/retrieval/embedding.ts`, `src/lib/retrieval/search.ts` |
 | Chat AI | Conversation-aware query rewrite, grounded prompt construction, LLM fallback, citation cleanup | `src/lib/chat/*`, `src/lib/ai/*` |
+| Extractor selection | Reads the preferred extractor and Docling URL from `app_settings`, health-checks Docling, falls back to pypdf (also mid-request on connection or gateway errors) | `src/lib/processor/extraction.ts`, `extraction-rules.ts`, `client.ts` |
+| Drive import | Durable workflow: breadth-first folder walk with depth/file limits, PDF download, extraction, embedding, persistence, per-file retries | `src/workflows/bulk-drive-import.ts`, `src/lib/bulkUpload/*` |
+| Observability | Sentry init on server and client, event scrubbing, `reportError` helper | `src/instrumentation.ts`, `src/instrumentation-client.ts`, `src/lib/observability/*` |
 | Database | Auth and application records, bytea files, vectors, JSONB message metadata | `src/app/db/*` |
-| PDF processor | PDF validation, Docling parsing, chunking, embedding generation | `src/services/pdf-processor/*` |
-| Storage helper | Owner-scoped PDF metadata and range reads from PostgreSQL | `src/lib/storage/pdf-storage.ts` |
+| PDF processors | PDF validation, Docling or pypdf parsing, chunking, embedding generation | `src/services/pdf-processor/*`, `src/services/pdf-processor-lite/*` |
+| Storage helper | Owner-or-shared PDF metadata and range reads from PostgreSQL | `src/lib/storage/pdf-storage.ts` |
 
-### Deployment architecture (what the repository proves)
+### Deployment architecture
 
 ```mermaid
 flowchart TB
-  subgraph Runtime[Deployment platform not specified in repository]
-    Browser[User browser]
-    Next[Next.js Node/server runtime]
-    Py[Separate Uvicorn FastAPI process]
+  Browser[User and admin browsers]
+  subgraph Vercel
+    Next[Next.js production deployment]
+    Preview[Preview deployment per pull request]
+    WF[Vercel Workflow runs]
   end
-  DB[(PostgreSQL via Neon serverless HTTP driver)]
-  Embedding[Embedding endpoint: local-compatible default or configured OpenAI-compatible API]
+  subgraph Neon
+    Prod[(production branch)]
+    Dev[(dev branch)]
+  end
+  Render[pypdf processor on Render, Docker Hub image]
+  AdminPC[Docling container on an admin PC]
+  Tunnel[Cloudflare quick tunnel, *.trycloudflare.com]
+  Gemini[Gemini API: embeddings and fallback chat]
   Groq[Groq API]
-  Gemini[Google Gemini-compatible API]
-  OAuth[Google OAuth and GitHub OAuth]
+  Drive[Google Drive API]
+  Sentry[Sentry]
 
   Browser --> Next
-  Next --> DB
-  Next --> Py
-  Py --> Embedding
+  Browser --> Preview
+  Next --> Prod
+  Preview --> Dev
+  Next --> WF
+  WF --> Prod
+  WF --> Drive
+  Next --> Render
+  Next -.-> Tunnel --> AdminPC
+  Render --> Gemini
+  AdminPC --> Gemini
   Next --> Groq
   Next --> Gemini
-  Next --> OAuth
+  Next -.-> Sentry
 ```
 
-There is no checked-in container build, platform manifest, host URL, CI pipeline, or infrastructure definition. The processor README gives a local Uvicorn command and local service defaults; the Next app defaults `PDF_PROCESSOR_URL` to `http://localhost:8000`. In a multi-host deployment, both that URL and the Python service's embedding endpoint must be reachable from the correct runtime. Vercel is mentioned in the boilerplate README, but deployment there is **not verified**.
+- **Next.js** runs on Vercel. Production uses the Neon **production** branch. Preview deployments and local development use a separate **dev** branch, so tests, migrations and scripts never touch production data.
+- **pypdf processor:** always on (e.g. Render free tier), set by `PDF_PROCESSOR_URL`, which must be `https://` in production.
+- **Docling processor:** optional. An administrator runs the `vikumz2k/pdf-processor` image locally and exposes it through a Cloudflare quick tunnel; `scripts/docling.ps1 start|status|stop` automates this. The tunnel URL changes each time it starts and is pasted into the admin dashboard, which stores it in `app_settings`.
+- **Images:** both processor images are built, smoke-tested and (on `main`) pushed to Docker Hub by `processor-image.yml`. Render redeploys the lite image through a deploy hook.
+- **Migrations:** applied with `npm run db:migrate` (drizzle-kit). Production changes are applied deliberately, before the code that needs them is deployed.
 
 ## 4. Project structure
 
@@ -207,13 +274,15 @@ There is no checked-in container build, platform manifest, host URL, CI pipeline
 │   │   ├── page.tsx                         # Main chat UI and client orchestration
 │   │   ├── layout.tsx                       # Root metadata, global CSS, ThemeProvider
 │   │   ├── globals.css, chat.css            # Shared and chat UI styles
+│   │   ├── global-error.tsx                 # Root error boundary (reports to Sentry)
 │   │   ├── auth/page.tsx                    # OAuth entry screen
-│   │   ├── profile/page.tsx                 # Session-aware profile and sign-out
+│   │   ├── profile/page.tsx                 # Profile, sign-out, Delete account dialog
 │   │   ├── upload/page.tsx                  # Upload metadata; delegates UI to upload-page.tsx
 │   │   ├── upload/upload-page.tsx           # PDF selection, progress, /api/upload client
-│   │   ├── resources/search/                 # Resource search page and CSS
+│   │   ├── resources/search/                 # Responsive resource search page and CSS
+│   │   ├── admin/                            # Admin login, dashboard, records dialogs, extractor settings
 │   │   ├── api/
-│   │   │   ├── auth/[...all]/route.ts       # Better Auth Next handler
+│   │   │   ├── auth/[...all]/route.ts       # Better Auth Next handler (incl. delete-user)
 │   │   │   ├── upload/route.ts              # Workspace PDF ingestion endpoint
 │   │   │   ├── upload/upload-validation.ts  # Shared upload validation/processor payload parser
 │   │   │   ├── chat/search/route.ts          # Chat RAG orchestration
@@ -221,32 +290,48 @@ There is no checked-in container build, platform manifest, host URL, CI pipeline
 │   │   │   ├── chat/conversations/           # List/delete all and item GET/DELETE
 │   │   │   ├── chat/attachments/route.ts     # Attachment POST/DELETE
 │   │   │   ├── resources/search/route.ts      # Workspace search endpoint
-│   │   │   └── documents/[documentId]/file/  # Owner-scoped PDF stream/range endpoint
+│   │   │   ├── documents/[documentId]/file/  # Owner-or-shared PDF stream/range endpoint
+│   │   │   ├── health/route.ts               # Public health check (?db=1 adds the database)
+│   │   │   └── admin/                        # login, logout, overview, users, documents, imports, extraction
 │   │   └── db/                               # Drizzle schemas, relations, Neon client
 │   ├── components/
 │   │   ├── markdown-content.tsx              # Markdown, math, citation links
-│   │   ├── source-preview-panel.tsx          # Web/PDF preview and skeleton
+│   │   ├── source-preview-panel.tsx          # Web/PDF preview, modal sheet on phones
+│   │   ├── extraction-badge.tsx              # Shows which extractor indexed a document
 │   │   ├── theme-provider.tsx                # Persistent light/dark theme context
 │   │   └── brand-logo.tsx                    # Shared public logo component
 │   ├── data/                                 # Server/client environment validation
 │   ├── lib/
 │   │   ├── ai/                               # Model config and grounded answer generation
-│   │   ├── auth.ts, auth-client.ts           # Better Auth server/client
+│   │   ├── auth/                             # Better Auth server/client, admin auth
+│   │   ├── bulkUpload/                       # Drive API client, folder walk, private-key normalizer
 │   │   ├── chat/                             # Memory, summary, standalone question
 │   │   ├── chat-attachments/                 # Attachment vector search/context formatting
+│   │   ├── observability/                    # Sentry options, event scrubbing, reportError
+│   │   ├── processor/                        # Processor client, extractor selection and fallback
+│   │   ├── rateLimit/                        # Postgres-backed rate limiter
 │   │   ├── retrieval/                        # Embedding proxy and hybrid search
-│   │   └── storage/                          # Owner-scoped PDF range reads
-│   ├── services/pdf-processor/               # Separate FastAPI/Docling service
+│   │   └── storage/                          # Owner-or-shared PDF range reads
+│   ├── workflows/bulk-drive-import.ts        # Vercel Workflow for Google Drive imports
+│   ├── instrumentation.ts, instrumentation-client.ts  # Sentry init
+│   ├── services/pdf-processor/               # FastAPI + Docling service (Docker)
+│   ├── services/pdf-processor-lite/          # FastAPI + pypdf service (Docker)
 │   └── db/migrations/                        # Nested SQL migration folders and snapshots
+├── tests/ownership.test.ts                   # Cross-user isolation tests (real test database)
+├── evals/                                    # RAG retrieval eval cases and baseline
+├── scripts/                                  # rag-eval, reembed-chunks, docling.ps1 helper
+├── docs/DOCLING_LOCAL_SETUP.md               # Running Docling locally behind a tunnel
+├── .github/workflows/                        # CI and processor image pipelines
 ├── public/                                   # Static assets; includes ZeeStarLogo.jpg
 ├── drizzle.config.ts                         # Drizzle Kit PostgreSQL config
-├── next.config.ts                            # Next/Turbopack/React compiler settings
+├── next.config.ts                            # Next/Turbopack/React compiler, withWorkflow
 ├── package.json                              # Scripts and direct npm dependencies
 ├── AUTH_SETUP.md                             # OAuth setup notes
-└── README.md                                 # Mostly create-next-app boilerplate
+├── LAUNCH_CHECKLIST.md                       # Pre-launch operational checklist
+└── README.md                                 # Project overview and local setup
 ```
 
-There is no dedicated `hooks/`, worker, queue, repository, or domain-service directory. The `src/app/db/schemas/test.ts` file defines a sample `users` table but is not exported by `src/app/db/schema.ts`; it is not part of the active application schema. `embeddings101.py` is commented-out legacy code, and `parser.py` exposes a parse helper that is not called by `main.py` (the active endpoint calls the shared `converter` directly).
+There is no dedicated `hooks/`, separate worker fleet, queue, repository, or domain-service directory. Schemas live in `src/app/db/schemas/` (auth, document, chunk, conversation, chat-attachment, bulk-import, app-settings, rate-limit) and are re-exported by `src/app/db/schema.ts`. `embeddings101.py` is commented-out legacy code, and `parser.py` exposes a parse helper that is not called by `main.py` (the active endpoint calls the shared `converter` directly).
 
 ## 5. Database architecture
 
@@ -254,7 +339,9 @@ There is no dedicated `hooks/`, worker, queue, repository, or domain-service dir
 
 The application uses PostgreSQL accessed through Drizzle's Neon HTTP driver (`drizzle-orm/neon-http`). The schema enables pgvector and stores 1,024-dimensional vectors in the same database as users, documents, and conversations. The schema definitions in `src/app/db/*.ts` are the current application model; migrations may not form a clean, reproducible chain (see migration caveat below).
 
-All dates use SQL `timestamp` columns. Foreign keys to users and parent rows generally use `ON DELETE CASCADE`. There are no explicit role enums, check constraints for message roles, unique chunk positions, or resource ACL tables.
+All dates use SQL `timestamp` columns. Foreign keys to users and parent rows generally use `ON DELETE CASCADE`, so deleting a `user` row removes their sessions, accounts, documents, chunks, conversations and attachments in one statement. There are no explicit role enums, check constraints for message or status values, unique chunk positions, or resource ACL tables; "shared with everyone" is expressed as `documents.user_id IS NULL`.
+
+The database has 14 tables: 4 Better Auth tables, 6 for documents, chats and attachments, and 4 operational tables (`bulk_import_batches`, `bulk_import_files`, `app_settings`, `rate_limit_events`).
 
 ### Tables and columns
 
@@ -308,21 +395,24 @@ Index: `account_user_id_idx(user_id)`. No compound unique index on provider/acco
 
 Index: `verification_identifier_idx(identifier)`. No user FK is declared.
 
-#### `documents` (workspace resources)
+#### `documents` (workspace resources and shared library)
 
 | Column | Type | Null/default/constraint | Purpose |
 |---|---|---|---|
 | `id` | text | PK, required | Document ID. |
-| `user_id` | text | required, FK → `user.id`, cascade | Owner scope. |
-| `title` | text | required | UI title; uploaded PDF basename without `.pdf`. |
+| `user_id` | text | nullable, FK → `user.id`, cascade | Owner scope. `NULL` means a shared document (Drive import), visible to every signed-in user. |
+| `title` | text | required | UI title; PDF basename without `.pdf`. |
 | `original_filename` | text | required | Original upload name and download filename. |
-| `source_url` | text | nullable | Optional external source URL; the current PDF upload route does not set it. |
-| `source_data` | bytea | nullable | Original workspace PDF bytes. |
+| `source_url` | text | nullable | External source URL. Drive imports set `https://drive.google.com/file/d/{id}/view`; user uploads leave it empty. |
+| `drive_file_id` | text | nullable, unique | Google Drive file ID for imported documents, so a file is imported once across all batches. |
+| `status` | text | required, default `indexed` | `processing` while a Drive import writes chunks, then `indexed`. Retrieval only uses `indexed` documents. |
+| `source_data` | bytea | nullable | Original PDF bytes. |
 | `content_hash` | text | nullable, unique with owner | SHA-256 of file bytes for deduplication. |
 | `page_count` | integer | nullable | Processor-reported PDF page count. |
+| `extraction_method` | text | nullable | `docling` or `pypdf`, shown as a badge in the UI; null for non-PDFs. |
 | `created_at` | timestamp | required, default `now()` | Upload time. |
 
-Indexes: `documents_user_id_idx(user_id)` and unique `documents_user_content_hash_unique(user_id, content_hash)`. PostgreSQL unique indexes allow multiple NULL hash values.
+Indexes: `documents_user_id_idx(user_id)`, unique `documents_user_content_hash_unique(user_id, content_hash)` and unique `documents_drive_file_id_unique(drive_file_id)`. PostgreSQL unique indexes allow multiple NULL values.
 
 #### `chunks` (workspace document passages)
 
@@ -377,6 +467,7 @@ Index: `conversation_messages_conversation_created_idx(conversation_id, created_
 | `filename` | text | required | Uploaded filename. |
 | `mime_type` | text | required, default `application/pdf` | PDF or supported image type. |
 | `image_data` | bytea | nullable | Raw image bytes. PDF bytes are not stored in this table. |
+| `extraction_method` | text | nullable | `docling` or `pypdf` for PDF attachments. |
 | `created_at` | timestamp | required, default `now()` | Upload time. |
 
 Index: `chat_attachments_user_created_idx(user_id, created_at)`.
@@ -397,6 +488,59 @@ Index: `chat_attachments_user_created_idx(user_id, created_at)`.
 
 Indexes: `chat_attachment_chunks_user_idx`, `chat_attachment_chunks_attachment_idx`, and HNSW `chat_attachment_chunks_embedding_idx` using cosine operators.
 
+#### `bulk_import_batches` (one Google Drive import)
+
+| Column | Type | Null/default/constraint | Purpose |
+|---|---|---|---|
+| `id` | text | PK, required | Batch ID. |
+| `folder_id`, `folder_name` | text | required | Shared Drive folder being imported. |
+| `status` | text | required, default `queued` | `queued`, `processing`, `completed`, `completed_with_errors` or `failed`. |
+| `active` | boolean | required, default `false` | True while running; a partial unique index allows only one active import. |
+| `total_files`, `indexed_files`, `failed_files`, `skipped_files` | integer | required, default `0` | Progress counters shown in the dashboard. `total_files` updates during the folder scan. |
+| `workflow_run_id` | text | nullable | Vercel Workflow run ID. |
+| `scan_note` | text | nullable | Set when the scan hit a limit (500 PDFs, or folders deeper than 5 levels); shown in the dashboard. |
+| `created_at`, `updated_at` | timestamp | required, default `now()` | Timestamps. |
+
+Indexes: `bulk_import_batches_created_at_idx(created_at)` and partial unique `bulk_import_batches_one_active_unique(active) WHERE active = true`.
+
+#### `bulk_import_files` (one PDF found in an import)
+
+| Column | Type | Null/default/constraint | Purpose |
+|---|---|---|---|
+| `id` | text | PK, required | Row ID. |
+| `batch_id` | text | required, FK → `bulk_import_batches.id`, cascade | Parent import. |
+| `drive_file_id` | text | required, unique with batch | Drive file ID; a PDF listed in two folders is stored once per batch. |
+| `filename`, `mime_type` | text | required | Drive file name and type (`application/pdf`). |
+| `folder_path` | text | nullable | Subfolder path below the imported folder, e.g. `1000L/1stSEM`; null at the top level. Shown next to failed files. |
+| `status` | text | required, default `pending` | `pending`, `processing`, `indexed`, `skipped` (already imported elsewhere) or `failed`. |
+| `document_id` | text | nullable, FK → `documents.id`, set null | The resulting shared document. |
+| `attempt_count` | integer | required, default `0` | Processing attempts (max 3 per run). |
+| `error` | text | nullable | Last failure message for the dashboard. |
+| `updated_at` | timestamp | required, default `now()` | Last change. |
+
+Indexes: `bulk_import_files_batch_status_idx(batch_id, status)` and unique `bulk_import_files_batch_drive_file_unique(batch_id, drive_file_id)`.
+
+#### `app_settings` (admin-editable settings)
+
+| Column | Type | Null/default/constraint | Purpose |
+|---|---|---|---|
+| `key` | text | PK | Setting name. Currently only `pdf_extraction`. |
+| `value` | jsonb | required | For `pdf_extraction`: `{ preferredMethod: "docling" \| "pypdf", doclingUrl }`. |
+| `updated_at` | timestamp | required, default `now()` | Last change. |
+
+If the row is missing or unreadable, uploads use pypdf.
+
+#### `rate_limit_events` (sliding-window rate limits)
+
+| Column | Type | Null/default/constraint | Purpose |
+|---|---|---|---|
+| `id` | text | PK | Event ID. |
+| `action` | text | required | `search`, `chat`, `upload`, `admin_login` or `ai_questions`. |
+| `requester_key` | text | required | `user:<sha256(user id)>`, `ip:<sha256(ip)>`, or a global key for the daily AI cap. No raw IDs or IPs are stored. |
+| `created_at` | timestamp | required, default `now()` | Event time. |
+
+Indexes: `(action, requester_key, created_at)` and `(created_at)`. Rows are written and pruned by the `consume_rate_limit(...)` SQL function, which takes a per-requester advisory lock so concurrent requests can't exceed the limit. There is no FK to `user`; a user's events are deleted explicitly when the account is deleted.
+
 ### Entity relationship diagram
 
 ```mermaid
@@ -412,6 +556,8 @@ erDiagram
   conversations o|--o{ chat_attachments : groups
   chat_attachments ||--o{ chat_attachment_chunks : contains
   user ||--o{ chat_attachment_chunks : scopes
+  bulk_import_batches ||--o{ bulk_import_files : contains
+  documents o|--o{ bulk_import_files : "produced by"
 
   user {
     text id PK
@@ -461,9 +607,12 @@ erDiagram
     text title
     text original_filename
     text source_url
+    text drive_file_id UK
+    text status
     bytea source_data
     text content_hash
     integer page_count
+    text extraction_method
     timestamp created_at
   }
   chunks {
@@ -504,6 +653,7 @@ erDiagram
     text filename
     text mime_type
     bytea image_data
+    text extraction_method
     timestamp created_at
   }
   chat_attachment_chunks {
@@ -518,9 +668,48 @@ erDiagram
     text text
     timestamp created_at
   }
+  bulk_import_batches {
+    text id PK
+    text folder_id
+    text folder_name
+    text status
+    boolean active
+    integer total_files
+    integer indexed_files
+    integer failed_files
+    integer skipped_files
+    text workflow_run_id
+    text scan_note
+    timestamp created_at
+    timestamp updated_at
+  }
+  bulk_import_files {
+    text id PK
+    text batch_id FK
+    text drive_file_id
+    text filename
+    text mime_type
+    text folder_path
+    text status
+    text document_id FK
+    integer attempt_count
+    text error
+    timestamp updated_at
+  }
+  app_settings {
+    text key PK
+    jsonb value
+    timestamp updated_at
+  }
+  rate_limit_events {
+    text id PK
+    text action
+    text requester_key
+    timestamp created_at
+  }
 ```
 
-`verification` has no user FK. `chunks.user_id`, `chunks.document_id`, and `chat_attachments.conversation_id` are nullable by schema. The ERD uses optional cardinalities for those relations. Cascade behavior is defined in the FK declarations/migrations.
+`verification`, `app_settings` and `rate_limit_events` have no FKs. `documents.user_id` (shared documents), `chunks.user_id`, `chunks.document_id`, `chat_attachments.conversation_id` and `bulk_import_files.document_id` are nullable by schema. The ERD uses optional cardinalities for those relations. Cascade behavior is defined in the FK declarations/migrations.
 
 ### Data integrity, normalization, and key queries
 
@@ -531,18 +720,34 @@ erDiagram
 - Conversation list orders by `(user_id, updated_at desc)`. Conversation detail orders messages by creation time. Deletion routes explicitly delete messages before deleting conversation rows even though the FK cascades.
 - Workspace PDF deduplication uses `(user_id, content_hash)`; exact-byte equality only. The migration backfill assigns hashes to only the first row per duplicate group; other historical duplicates are left with NULL hashes (unique indexes allow multiple NULLs).
 - There is no separate `resources` table. “Resource” in the UI refers to `documents` and their `chunks`.
+- Retrieval and the PDF file endpoint use the predicate `(user_id = <current user> OR user_id IS NULL)`, so the shared library is readable by every signed-in user but only the administrator can delete it.
+- Drive imports deduplicate on `documents.drive_file_id` (globally) and on `(batch_id, drive_file_id)` within a batch; a file already indexed by an earlier import is marked `skipped`.
 
 ### Migration history and caveat
 
-Migration SQL shows auth tables, the initial pgvector chunks table, document ownership/retrieval metadata, original PDF byte storage, content hash, conversations/messages, metadata, summaries, chat attachments, and image support. Two empty migration directories (`20261203153000_retrieval_engine`, `20261203154500_document_page_count`) are present in the working tree but no SQL files were found inside them.
+Migrations live in `src/db/migrations/<timestamp>_<name>/migration.sql` (19 folders as of this update) and are applied with `npm run db:migrate`, which records each one in `drizzle.__drizzle_migrations`.
 
-There is an important migration consistency concern: `20261204210000_add_retrieval_metadata/migration.sql` creates `documents` and adds chunk columns using `IF NOT EXISTS`; `20261205174041_slow_ares/migration.sql` then repeats `CREATE TABLE documents` and several `ALTER TABLE chunks ADD COLUMN` statements without `IF NOT EXISTS`. Sequentially applying both to a database that received the earlier DDL would fail. Migration folders are nested and no Drizzle `meta/_journal.json` was found in the tracked file inventory. The actual deployed schema and migration application history are **not verified**; a fresh migration run should not be assumed to succeed based on the checked-in files alone.
+| Migration | Adds |
+|---|---|
+| `20261127191841_spotty_excalibur` … `20261207150000_add_chat_attachment_images` | Auth tables, pgvector chunks, document ownership and retrieval metadata, original PDF bytes, content hash, conversations, messages and memory summaries, chat attachments and images. |
+| `20261208120000_bulk_drive_import` | `bulk_import_batches`, `bulk_import_files`, `documents.drive_file_id`, `documents.status`, nullable `documents.user_id`. |
+| `20261209120000_add_rate_limits` | `rate_limit_events` and the `consume_rate_limit` function. |
+| `20261211120000_pdf_extraction_methods` | `app_settings`; `extraction_method` on documents and chat attachments (existing PDFs backfilled as `docling`). |
+| `20261212120000_scope_rate_limit_cleanup` | Prunes expired events per action and requester, so a short window can't erase a longer window's events. |
+| `20261212130000_drop_global_rate_limit_sweep` | Removes the global 7-day sweep (could delete live events and deadlock). |
+| `20261213120000_drive_import_folder_paths` | `bulk_import_files.folder_path`, `bulk_import_batches.scan_note`. |
+
+Neon dev branches: a normal branch copies production data; a schema-only branch has the tables but an empty migration history, so the README describes copying production's `drizzle.__drizzle_migrations` rows onto it before running `db:migrate`.
+
+Two empty migration directories (`20261203153000_retrieval_engine`, `20261203154500_document_page_count`) are present in the working tree but no SQL files were found inside them.
+
+There is an important migration consistency concern: `20261204210000_add_retrieval_metadata/migration.sql` creates `documents` and adds chunk columns using `IF NOT EXISTS`; `20261205174041_slow_ares/migration.sql` then repeats `CREATE TABLE documents` and several `ALTER TABLE chunks ADD COLUMN` statements without `IF NOT EXISTS`. Sequentially applying both to a database that received the earlier DDL would fail. Migration folders are nested (Drizzle Kit v1 layout, no `meta/_journal.json`). Production and the dev branch have their history recorded in `drizzle.__drizzle_migrations` (20 rows after `20261213120000_drive_import_folder_paths`), so `db:migrate` applies only new migrations there; a brand-new empty database should not be assumed to migrate cleanly from these files alone.
 
 ## 6. End-to-end data flows
 
 ### A. Authentication and authorization
 
-`src/lib/auth.ts` configures Better Auth with a Drizzle adapter backed by the same database and the `nextCookies()` plugin. Google and GitHub provider entries are included only when both the corresponding client ID and secret exist. The catch-all `/api/auth/[...all]` route delegates GET/POST to `toNextJsHandler(auth)`. The frontend calls `authClient.useSession()`; OAuth buttons call `authClient.signIn.social({ provider, callbackURL: "/" })`. The profile and chat sign-out handlers call Better Auth then reload the browser.
+`src/lib/auth/auth.ts` configures Better Auth with a Drizzle adapter backed by the same database and the `nextCookies()` plugin. Google and GitHub provider entries are included only when both the corresponding client ID and secret exist. The catch-all `/api/auth/[...all]` route delegates GET/POST to `toNextJsHandler(auth)`. The frontend calls `authClient.useSession()`; OAuth buttons call `authClient.signIn.social({ provider, callbackURL: "/" })`. The profile and chat sign-out handlers call Better Auth then reload the browser.
 
 There is no Next middleware protecting pages. Pages render signed-in/locked states client-side; every application API independently obtains the session using `auth.api.getSession({ headers: await headers() })`. Data routes then use `session.user.id` in DB filters.
 
@@ -569,9 +774,9 @@ sequenceDiagram
 
 ### B. Workspace PDF upload and ingestion
 
-The upload screen (`src/app/upload/upload-page.tsx`) accepts PDF extension plus `application/pdf`, and caps files at 20 MiB. It sends multipart form data to `POST /api/upload` with `XMLHttpRequest` so upload bytes can report progress. The API checks session, repeats file validation, buffers the file, hashes its exact bytes with SHA-256, and checks the user's documents for an existing hash. It sends the PDF to the processor's `/process-pdf` endpoint with a 180-second timeout.
+The upload screen (`src/app/upload/upload-page.tsx`) accepts PDF extension plus `application/pdf`, and caps files at 20 MiB. It sends multipart form data to `POST /api/upload` with `XMLHttpRequest` so upload bytes can report progress. The API checks session, repeats file validation, buffers the file, hashes its exact bytes with SHA-256, checks the user's documents for an existing hash, and then consumes one `upload` rate-limit event (429 with a retry time when exceeded). `runPdfProcessor()` then picks the extractor: if the admin prefers Docling and its health check (5 s) succeeds, the PDF goes to the Docling tunnel URL; otherwise to the pypdf processor at `PDF_PROCESSOR_URL`. If Docling drops the connection or returns a gateway error mid-request, the PDF is retried once with pypdf. Calls send `X-Processor-Token` and time out after 180 seconds.
 
-Python checks filename suffix, 20 MiB size, and `%PDF-` magic bytes; writes a temporary PDF; uses the shared Docling converter; creates HybridChunker passages; requests embeddings; and returns page count and chunk metadata. TypeScript validates nonempty chunks and each 1,024-float embedding, inserts the document row with original bytes and hash, then inserts chunk rows in batches of 50. The response includes filename and chunk count. Duplicate uploads return 409.
+Python checks filename suffix, 20 MiB size, and `%PDF-` magic bytes; writes a temporary PDF; extracts and chunks it (Docling HybridChunker, or pypdf with 500-token line chunks); requests embeddings; and returns page count, chunks and the extractor used. TypeScript validates nonempty chunks and each 1,024-float embedding, inserts the document row with original bytes, hash and `extraction_method`, then inserts chunk rows in batches of 50. The response includes filename, chunk count and the extractor (plus a note when Docling was preferred but pypdf was used). Duplicate uploads return 409.
 
 ```mermaid
 sequenceDiagram
@@ -580,9 +785,8 @@ sequenceDiagram
   participant API as POST /api/upload
   participant Auth as Better Auth session
   participant DB as PostgreSQL
-  participant PDF as FastAPI /process-pdf
-  participant Docling
-  participant Embed as Embedding endpoint
+  participant PDF as Docling or pypdf /process-pdf
+  participant Embed as Gemini embeddings
   User->>UI: Select PDF (<= 20 MiB)
   UI->>API: multipart file via XMLHttpRequest
   API->>Auth: Validate session
@@ -591,11 +795,12 @@ sequenceDiagram
   alt Existing exact-byte PDF
     API-->>UI: 409 duplicate error
   else New file
-    API->>PDF: multipart PDF, timeout 180s
+    API->>DB: consume_rate_limit('upload')
+    API->>DB: Read app_settings pdf_extraction
+    API->>API: Health-check Docling if preferred; else pypdf
+    API->>PDF: multipart PDF + X-Processor-Token, timeout 180s
     PDF->>PDF: Validate suffix, size and magic bytes; temp file
-    PDF->>Docling: Convert PDF to document structure
-    Docling-->>PDF: Pages, document items and provenance
-    PDF->>PDF: HybridChunker, contextualize, headings/pages
+    PDF->>PDF: Extract text/layout, chunk with headings and pages
     PDF->>Embed: Batch embeddings (64 inputs max)
     Embed-->>PDF: 1024-dimensional vectors
     PDF-->>API: page_count and chunks
@@ -610,27 +815,33 @@ sequenceDiagram
 
 ### C. Embedding generation
 
-PDF ingestion sends a batch of texts directly to `create_embeddings` in Python; query embedding travels through Next's `embedText()` to `POST {PDF_PROCESSOR_URL}/embed`, and Python embeds a one-item list with the same configured model. The Python SDK batches ingestion at 64 strings, sorts response vectors by returned index, verifies count and 1,024 dimensions, and uses a 90-second SDK timeout. Next's proxy call times out at 60 seconds and validates the response shape/dimension. No retry loop is implemented for embedding requests.
+PDF ingestion sends a batch of texts directly to `create_embeddings` in Python. Query embedding travels through Next's `embedText()` to `POST {PDF_PROCESSOR_URL}/embed` (always the pypdf processor, so queries don't depend on the Docling PC being online), and Python embeds a one-item list with the same model. The Drive import calls `/extract-pdf` (chunks without vectors) and then `/embed-batch`, both inside the same per-file step. Ingestion batches 64 strings; Gemini requests set `output_dimensionality=1024` and the vectors are re-normalized. Count and 1,024 dimensions are verified in Python and again in TypeScript.
+
+Retry boundaries:
+
+- **Inside the processor:** with `EMBEDDING_PROVIDER=gemini`, each Gemini embedding request is tried up to 4 times on a timeout, a 429 or a 5xx response. This applies to query embeddings (`/embed`) and ingestion (`/process-pdf`, `/embed-batch`).
+- **In Next.js:** the query-embedding call times out at 60 seconds and isn't retried.
+- **Drive import:** each file gets up to 3 attempts in total for transient failures. An attempt covers the whole file (download, extraction, embedding and database writes), so a failed embedding also repeats the download and extraction.
 
 ```mermaid
 sequenceDiagram
-  participant Caller as Next upload or retrieval library
-  participant EmbedRoute as FastAPI /embed
-  participant Client as Python AsyncOpenAI client
-  participant Provider as Configured embeddings endpoint
-  Caller->>EmbedRoute: POST { text }
-  EmbedRoute->>EmbedRoute: Validate 1-20,000 chars
-  EmbedRoute->>Client: create_embeddings([text])
-  Client->>Provider: embeddings.create(model, input, dimensions when needed)
-  Provider-->>Client: vectors with indexes
-  Client->>Client: Sort, check count and 1024 dimensions
+  participant Caller as Next upload, retrieval or workflow
+  participant EmbedRoute as FastAPI /embed or /embed-batch
+  participant Client as embeddings.py
+  participant Provider as Gemini gemini-embedding-001
+  Caller->>EmbedRoute: POST text(s) + X-Processor-Token
+  EmbedRoute->>EmbedRoute: Validate token and text length
+  EmbedRoute->>Client: create_embeddings(texts)
+  Client->>Provider: embed_content(model, batch, output_dimensionality 1024)
+  Provider-->>Client: vectors
+  Client->>Client: Check count, normalize, check 1024 dimensions
   Client-->>EmbedRoute: vector list
-  EmbedRoute-->>Caller: { embedding: vector[0] }
+  EmbedRoute-->>Caller: embedding(s)
 ```
 
 ### D. Resource search and retrieval
 
-The resource page posts `{ query }` to `/api/resources/search`. The route authenticates, rejects empty or over-2,000-character strings, and calls `searchRelevantChunks({ userId, query, limit: 50 })`. Retrieval embeds a whitespace-normalized query; SQL performs vector and lexical candidate generation, weighted ranking, threshold filtering, and returns document metadata. The UI deduplicates after retrieval by normalized title (falling back to filename/document ID), not strictly by database ID, then paginates ten documents per page. The representative chunk is the first/highest-ranked chunk for that title.
+The resource page posts `{ query }` to `/api/resources/search`. The route consumes a `search` rate-limit event, authenticates, rejects empty or over-2,000-character strings, and calls `searchRelevantChunks({ userId, query, limit: 50 })`. Retrieval embeds a whitespace-normalized query; SQL performs vector and lexical candidate generation, weighted ranking, threshold filtering, and returns document metadata. The UI deduplicates after retrieval by normalized title (falling back to filename/document ID), not strictly by database ID, then paginates ten documents per page. The representative chunk is the first/highest-ranked chunk for that title.
 
 ```mermaid
 sequenceDiagram
@@ -656,7 +867,7 @@ sequenceDiagram
 
 ### E. RAG chat request
 
-The chat page optimistically appends the user question and POSTs `{ query, model?, conversationId?, attachmentIds? }` to `/api/chat/search`. Before that request, any staged attachment `File` objects are uploaded one-by-one to `/api/chat/attachments`; this means PDF parsing occurs after the user sends the message, not when the file is selected. The API validates identity, query/model/IDs, ownership and conversation association; creates a conversation for a first message; associates staged attachments; loads conversation memory; persists the user message; and refreshes the conversation timestamp.
+The chat page optimistically appends the user question and POSTs `{ query, model?, conversationId?, attachmentIds? }` to `/api/chat/search`. Before that request, any staged attachment `File` objects are uploaded one-by-one to `/api/chat/attachments`; this means PDF parsing occurs after the user sends the message, not when the file is selected. The API consumes a `chat` rate-limit event, validates identity, query/model/IDs, ownership and conversation association, and consumes one event of the global daily `ai_questions` cap (`AI_DAILY_QUESTION_LIMIT`, shared by all users); it then creates a conversation for a first message; associates staged attachments; loads conversation memory; persists the user message; and refreshes the conversation timestamp.
 
 The route rewrites contextual follow-ups into a standalone retrieval question, then runs workspace and attachment searches in parallel. If no evidence exists (and no image is attached), it saves/returns a fixed no-relevant-material answer without calling the LLM. Otherwise it builds a grounded prompt from workspace passages, attachment passages, images, summary and latest history; calls the configured provider path; validates citation markers; stores the assistant message and metadata; and responds with results, answer, citations and model. Chat workspace retrieval uses default 15 results, or a limit of 5 when the conversation has attachments. The separate attachment retrieval returns up to 12 passages, max four per PDF.
 
@@ -770,7 +981,7 @@ The abstraction is partial rather than pluggable: provider configuration is a sm
 
 ### H. Resource preview and file delivery
 
-Search results include `documentId`, title, filename, page range, heading path, `sourceUrl`, and whether original bytes exist. Clicking a source opens the shared `SourcePreviewPanel`. For an HTTP(S) source URL it uses an iframe. Otherwise it embeds `/api/documents/{documentId}/file`, optionally with a page fragment. The file endpoint authenticates, looks up a document by both ID and user ID, then reads only the requested byte range with SQL `substring` and base64 decoding. It supports `Range`, `If-Range`, `If-None-Match`, 206/304/416, private caching, inline display, or `?download=1` attachment disposition.
+Search results include `documentId`, title, filename, page range, heading path, `sourceUrl`, and whether original bytes exist. Clicking a source opens the shared `SourcePreviewPanel`. For an HTTP(S) source URL it uses an iframe. Otherwise it embeds `/api/documents/{documentId}/file`, optionally with a page fragment. The file endpoint authenticates, looks up a document by ID where it's owned by the user or shared (`user_id IS NULL`), then reads only the requested byte range with SQL `substring` and base64 decoding. It supports `Range`, `If-Range`, `If-None-Match`, 206/304/416, private caching, inline display, or `?download=1` attachment disposition.
 
 ```mermaid
 sequenceDiagram
@@ -796,18 +1007,73 @@ sequenceDiagram
   API-->>UI: PDF response (200, 206, 304, 404 or 416)
 ```
 
-`source_url` is available in the schema and UI, but the checked-in workspace upload path writes PDF files and does not set a URL. How non-PDF/external document records enter the DB is not verified.
+`source_url` is set by the Drive import (a Drive viewer link); user uploads leave it empty. Shared documents still have `source_data`, so previews use the private PDF endpoint like any other document.
+
+### I. Google Drive bulk import (admin)
+
+The admin pastes a Drive folder link in the dashboard. `POST /api/admin/imports` checks the admin cookie, extracts the folder ID, refuses if an import is already queued or running (409), reads the folder name through the Drive API (which also proves access), inserts a `queued` batch with `active = true`, and starts the `processBulkDriveImport` workflow. The dashboard polls `GET /api/admin/imports` for progress.
+
+Drive access uses a service account: `getAccessToken()` signs an RS256 JWT with `GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY` (read-only Drive scope) and exchanges it for an access token, cached until a minute before expiry. `normalizePrivateKey()` accepts the key as pasted into a hosting dashboard: with literal or double-escaped `\n`, surrounding quotes, spaces instead of line breaks, Windows line endings, or the whole JSON key file. It rebuilds a clean PEM and loads it with `createPrivateKey`, so a damaged value fails with a message naming the variable instead of an OpenSSL decoder error.
+
+The workflow has two phases:
+
+1. **Scan.** `walkDriveFolder()` walks the folder tree breadth-first. Each folder page is one Drive query returning its PDFs and subfolders (`'<id>' in parents and trashed = false and (pdf or folder)`), run as a durable step. Found PDFs are saved to `bulk_import_files` with their `folder_path`, and `total_files` updates as the scan runs. Limits: the shared folder plus up to **5 levels** of subfolders, and at most **500 PDFs** per import. Shortcuts aren't matched, so they're skipped; a folder reached twice is visited once; a PDF listed twice counts once. The save step returns the total stored for the batch, so a retried step can't push past the limit. If a limit was hit, `scan_note` records it.
+2. **Process.** Pending files are processed 3 at a time. For each: skip it if a document with that `drive_file_id` is already indexed; otherwise download it (120 s timeout, 20 MB limit, `%PDF-` check), extract with `/extract-pdf` (Docling if preferred and online, else pypdf), embed with `/embed-batch`, write the shared document (`user_id = NULL`, `status = processing`), replace its chunks in batches of 50, then mark it `indexed`. A transient failure repeats the whole file (up to 3 attempts in total, with backoff); other failures mark the file `failed` with its error. Finally the batch becomes `completed`, `completed_with_errors` or `failed`, and `active` is cleared.
+
+`POST /api/admin/imports/{batchId}/retry` resets a finished batch's failed files to `pending` and restarts the workflow in retry-only mode, skipping the scan.
+
+```mermaid
+sequenceDiagram
+  actor Admin
+  participant UI as Admin dashboard
+  participant API as /api/admin/imports
+  participant WF as processBulkDriveImport workflow
+  participant Drive as Google Drive API
+  participant Proc as pypdf or Docling processor
+  participant DB as PostgreSQL
+  Admin->>UI: Paste folder link
+  UI->>API: POST { folderLink }
+  API->>Drive: Get folder name (service-account token)
+  API->>DB: Insert queued batch (one active import only)
+  API->>WF: start(batchId)
+  API-->>UI: 202 { batchId }
+  loop Each folder, breadth-first (depth <= 5, PDFs <= 500)
+    WF->>Drive: List PDFs and subfolders (one page per step)
+    WF->>DB: Save PDFs with folder_path; update total_files
+  end
+  WF->>DB: Save scan_note if a limit was hit
+  loop Pending files, 3 at a time
+    WF->>Drive: Download PDF
+    WF->>Proc: /extract-pdf, then /embed-batch
+    WF->>DB: Upsert shared document and chunks; mark indexed
+  end
+  WF->>DB: Finish batch status; active = false
+  UI->>API: GET (polling)
+  API-->>UI: Batches, counts, scan note, failures with folder paths
+```
+
+### J. Account deletion and admin deletes
+
+- **Self-service:** the profile page's **Delete account** button opens a confirmation dialog and calls Better Auth's `authClient.deleteUser()`. A `beforeDelete` hook first deletes the user's `rate_limit_events` (they have no FK); if that fails, the account is kept so the user can retry. Deleting the `user` row then cascades to sessions (signing out everywhere), accounts, documents, chunks, conversations, messages and attachments. Shared documents aren't affected.
+- **Admin deletes a user:** `DELETE /api/admin/users/{userId}` does the same: rate-limit events first, then the `user` row with its cascades.
+- **Admin deletes a document:** `DELETE /api/admin/documents/{documentId}` deletes the document row; its chunks cascade, and any `bulk_import_files.document_id` pointing at it is set to null. This works for user uploads and shared documents.
+
+### K. Admin sign-in and dashboard
+
+`POST /api/admin/login` returns 503 unless `ADMIN_USERNAME` and `ADMIN_PASSWORD` are configured, consumes an `admin_login` rate-limit event per hashed IP (15-minute window), and compares the credentials in constant time. On success it sets `sor-admin-session`: an expiry timestamp signed with HMAC-SHA256 using `BETTER_AUTH_SECRET`, valid for 8 hours, httpOnly, sameSite strict and secure in production. Every admin route verifies that signature and expiry. `POST /api/admin/logout` clears the cookie.
+
+The dashboard (`src/app/admin/admin-dashboard.tsx`) loads `GET /api/admin/overview`: counts of users, documents, chunks, conversations, messages and attachments, plus database size against `DATABASE_STORAGE_LIMIT_MB` and the bytes used by stored files. It opens the user and document lists in modal dialogs (`admin-records.tsx`), runs Drive imports, and edits the extractor setting (`extraction-settings.tsx`, `GET`/`PUT /api/admin/extraction`), which shows the live health of both processors.
 
 ## 7. API architecture
 
-All business routes run in Next.js route handlers. Session checks use Better Auth; JSON responses use `Response.json`. The frontend uses `fetch` except the workspace upload form, which uses `XMLHttpRequest` for progress. Multipart fields are parsed with `request.formData()`.
+All business routes run in Next.js route handlers. Session checks use Better Auth; admin routes check the signed `sor-admin-session` cookie instead (401 without it); JSON responses use `Response.json`. Rate-limited routes return 429 with a `Retry-After` header and a human-readable wait time. The frontend uses `fetch` except the workspace upload form, which uses `XMLHttpRequest` for progress. Multipart fields are parsed with `request.formData()`.
 
 | Method/path | Auth | Request | Success response / behavior | Validation and errors |
 |---|---|---|---|---|
 | `GET, POST /api/auth/*` | Managed by Better Auth | Provider-specific Better Auth protocol | OAuth/session/account operations; exact subroutes are Better Auth-managed | Catch-all delegates to `toNextJsHandler`; provider setup is conditional on env credentials. |
-| `POST /api/upload` | Required | multipart `file` | `{ filename, chunkCount }` after processing and DB persistence | 401 unauthenticated; 400 missing/invalid PDF; 413 >20 MiB; 409 duplicate; 502 processor connection/payload; processor status propagated; 500 DB save failure. |
-| `POST /api/resources/search` | Required | JSON `{ query: string }` | `{ results: RetrievedChunk[], relevanceThreshold }`, limit 50 | 401; 400 empty or >2,000 chars; 503 retrieval/embedding/db failure. |
-| `POST /api/chat/search` | Required | `{ query, model?, conversationId?, attachmentIds? }` | `{ conversationId, results, answer, citations, model?, relevanceThreshold, noRelevantMaterial }` | 401; 400 invalid/empty/long query, invalid model shape, >5 IDs; 404 unknown/foreign attachment or conversation; 409 attachment belongs to another conversation; 503 retrieval/generation failure. |
+| `POST /api/upload` | Required | multipart `file` | `{ filename, chunkCount, extractionMethod, fallbackReason }` after processing and DB persistence | 401 unauthenticated; 400 missing/invalid PDF; 413 >20 MiB; 409 duplicate; 429 upload limit; 502 processor connection/payload; processor status propagated; 500 DB save failure. |
+| `POST /api/resources/search` | Required | JSON `{ query: string }` | `{ results: RetrievedChunk[], relevanceThreshold }`, limit 50 | 429 search limit; 401; 400 empty or >2,000 chars; 503 retrieval/embedding/db failure. |
+| `POST /api/chat/search` | Required | `{ query, model?, conversationId?, attachmentIds? }` | `{ conversationId, results, answer, citations, model?, relevanceThreshold, noRelevantMaterial }` | 429 chat limit or daily AI cap; 401; 400 invalid/empty/long query, invalid model shape, >5 IDs; 404 unknown/foreign attachment or conversation; 409 attachment belongs to another conversation; 503 retrieval/generation failure. |
 | `GET /api/chat/models` | Required | None | `{ models: [{id,name}], defaultModel }` | 401; 503 model configuration issue. Active list currently contains only Groq primary. |
 | `GET /api/chat/conversations` | Required | None | `{ conversations: [{id,topic,updatedAt}] }`, newest update first | 401; DB errors are not caught locally. |
 | `DELETE /api/chat/conversations` | Required | None | `{ ok: true, deletedCount }` | 401; explicitly deletes the user's message rows and then owned conversations; attachment rows cascade. |
@@ -815,22 +1081,36 @@ All business routes run in Next.js route handlers. Session checks use Better Aut
 | `DELETE /api/chat/conversations/{conversationId}` | Required | Path ID | `{ ok: true }` | 401; 404 missing/not owned; deletes messages, then owned conversation. |
 | `POST /api/chat/attachments` | Required | multipart `file`, optional `conversationId` | `{ attachment: {id,conversationId,filename,chunkCount,mimeType,kind} }` | 401; 400 unsupported type/invalid conversation/invalid image/PDF signature; 404 conversation not owned; 413 size >=5 MiB; 500 persistence failure; 502 processor failure. `maxDuration=240`. |
 | `DELETE /api/chat/attachments?id=...` | Required | Query `id` | `{ ok: true }` | 401; 400 missing ID. Deletes only matching owner row, but returns success even if no row matched. |
+| `GET /api/health` | Public | Optional `?db=1` | `{ status: "ok" \| "degraded", app, processor, database?, checkedInMs }`; 200 when healthy, 503 when degraded | Checks the pypdf processor; the database check is opt-in (3 s deadline) so uptime monitors don't keep Neon awake. `no-store`. |
+| `POST /api/admin/login` | Public, rate-limited per IP | JSON `{ username, password }` | `{ ok: true }` and sets the 8-hour admin cookie | 503 not configured; 429; 400 missing fields; 401 wrong credentials. |
+| `POST /api/admin/logout` | None | None | `{ ok: true }`; clears the cookie | None. |
+| `GET /api/admin/overview` | Admin | None | `{ generatedAt, metrics: { users, documents, documentChunks, conversations, messages, attachments, attachmentChunks }, storage: { usedBytes, limitBytes, fileBytes } }` | 401; 503 query failure. `private, no-store`. |
+| `GET /api/admin/users` | Admin | None | `{ users }` with document and conversation counts per user | 401. `private, no-store`. |
+| `DELETE /api/admin/users/{userId}` | Admin | Path ID | `{ ok: true }`; deletes rate-limit events, then the user (cascades to all owned data) | 401; 404 not found; 500 failure (reported to Sentry). |
+| `GET /api/admin/documents` | Admin | None | `{ documents }`: title, filename, owner (null for shared), status, pages, extractor, size, chunk count, created time | 401. `private, no-store`. |
+| `DELETE /api/admin/documents/{documentId}` | Admin | Path ID | `{ ok: true }`; chunks cascade | 401; 404 not found; 500 failure. |
+| `GET /api/admin/imports` | Admin | None | `{ batches }`: the last 10 imports with counters, `scanNote`, and up to 50 failures each (`filename`, `folderPath`, `error`) | 401; 503 query failure. |
+| `POST /api/admin/imports` | Admin | JSON `{ folderLink }` | 202 `{ batchId }`; starts the Drive import workflow | 401; 400 invalid Drive folder link; 409 an import is already running; 503 Drive access or start failure (message passed through, e.g. a service-account key problem). |
+| `POST /api/admin/imports/{batchId}/retry` | Admin | Path ID | 202 `{ batchId, retried }`; failed files go back to pending and the workflow restarts without rescanning | 401; 404; 409 running, nothing to retry, or another import running; 503 failure. |
+| `GET /api/admin/extraction` | Admin | None | Current setting, active extractor, and live status of both processors | 401. |
+| `PUT /api/admin/extraction` | Admin | JSON `{ preferredMethod: "docling" \| "pypdf", doclingUrl? }` | Saves `app_settings.pdf_extraction` | 401; 400 invalid method or URL, or Docling chosen without a URL; 503 save failure. |
 | `GET /api/documents/{documentId}/file` | Required | Path ID; optional `Range`, `If-Range`, `If-None-Match`; `?download=1` | PDF bytes with 200/206, 304, content-range/etag headers | 401; 404 not owned/no original; 416 invalid range. Private cache, `Vary: Cookie`, `X-Content-Type-Options: nosniff`. |
 
 ### API/data implementation notes
 
 - `/api/chat/search` persists the user message before retrieval and generation. A downstream 503 therefore does not roll back the user message or new conversation.
 - Conversation summary and rewriter calls are internal module calls, not exposed endpoints.
-- Embeddings are only reachable through the Python service (`/embed`); that service has no auth middleware in `main.py`. It should remain on a trusted network and not be exposed publicly without additional controls.
+- Embeddings are only reachable through the Python services (`/embed`, `/embed-batch`). Every processor endpoint except `GET /` requires `X-Processor-Token`, compared in constant time with `PDF_PROCESSOR_TOKEN` (required, 32+ characters, in production).
+- Account deletion has no custom route: Better Auth's catch-all handles `deleteUser`, with a `beforeDelete` hook in `src/lib/auth/auth.ts`.
 - Main upload processor parsing catches `formData()` only indirectly (not with a dedicated error response); malformed multipart requests may become framework errors.
-- There is no API endpoint for workspace document list/update/delete. The resource screen is search-driven; upload creates documents, and the file endpoint reads them.
+- Users have no endpoint to list, rename or delete their own workspace documents; the resource screen is search-driven. Only the administrator can list and delete documents (`/api/admin/documents`).
 
 ## 8. AI and retrieval architecture
 
 ### Chunk/vector representation
 
 - Both workspace `chunks` and `chat_attachment_chunks` use pgvector `vector(1024)`.
-- Docling `HybridChunker` uses `OpenAITokenizer` with the `text-embedding-3-small` tokenizer and `max_tokens=1000`, `merge_peers=True`. This tokenizer setting does not mean the default embedding provider is OpenAI: the default configured model is Qwen 3 Embedding 0.6B through a local OpenAI-compatible endpoint.
+- Docling `HybridChunker` uses `OpenAITokenizer` with the `text-embedding-3-small` tokenizer and `max_tokens=1000`, `merge_peers=True`. The pypdf processor packs lines into chunks of up to 500 tokens with the same tokenizer. The tokenizer is only used to size chunks; embeddings come from Gemini by default.
 - Chunk metadata includes sequential `chunk_index`, page numbers inferred from Docling provenance, and heading path. Workspace stores the index in `start_position`; attachment schema calls it `chunk_index`.
 - Active Python batch size is 64. The TypeScript upload handler validates vectors as 1,024 finite values before persistence.
 
@@ -846,7 +1126,7 @@ All business routes run in Next.js route handlers. Session checks use Better Aut
 | Semantic contribution | `0.8` | `1 - cosine_distance`, clamped to [0,1]. |
 | Lexical contribution | `0.2` | `ts_rank_cd` normalized by max lexical rank for this query. |
 
-Final score: `0.8 * semantic_score + 0.2 * normalized_lexical_score`. Rows are filtered on semantic score `>= threshold`, then ordered by relevance descending, semantic descending, and ID. Candidate search is user-scoped and excludes chunks without a document. The vector HNSW index is approximate nearest-neighbor infrastructure; exact retrieval recall is not established by code.
+Final score: `0.8 * semantic_score + 0.2 * normalized_lexical_score`. Rows are filtered on semantic score `>= threshold`, then ordered by relevance descending, semantic descending, and ID. Candidate search covers the user's own chunks plus shared ones (`user_id IS NULL`), excludes chunks without a document, and joins only documents with `status = 'indexed'`, so a Drive import in progress isn't searchable. The vector HNSW index is approximate nearest-neighbor infrastructure; exact retrieval recall is not established by code.
 
 Attachment retrieval is a separate cosine-only query. It validates/uniques attachment IDs, joins attachments by user, ranks each attachment's chunks, takes at most four per attachment and up to twelve total. No semantic threshold is applied to this path.
 
@@ -858,7 +1138,11 @@ Workspace passages are formatted with citation IDs `[S1]...`, document title, fi
 
 ### Local vs cloud embedding behavior
 
-The active processor uses one OpenAI-compatible client and a configurable `EMBEDDING_BASE_URL`; default is local `http://localhost:1235/v1`, while the README describes using OpenAI by setting the base URL/model/key. It does not currently branch on `EMBEDDING_PROVIDER`. Embeddings are always expected to be 1,024 dimensions to match the DB schema. Changing to a provider/model with another dimension requires coordinated schema/index and data re-embedding work.
+Both processors branch on `EMBEDDING_PROVIDER`: `gemini` (default, cloud) or `openai-compatible` (any OpenAI-compatible endpoint, such as a local LM Studio model). Embeddings are always 1,024 dimensions to match the DB schema. Every stored vector must come from the same model, so local development, both processors and production must use the same provider and model. Switching models means re-embedding everything; `scripts/reembed-chunks.mts` does that for existing chunks.
+
+### Retrieval evaluation
+
+`npm run eval:rag` (`scripts/rag-eval.mts`) runs the cases in `evals/rag-cases.json` against the real retrieval code and compares with `evals/baseline.json`. The 0.60 relevance cutoff was chosen with it.
 
 ## 9. Document processing architecture
 
@@ -867,21 +1151,26 @@ The active processor uses one OpenAI-compatible client and a configurable `EMBED
 | Workflow | Supported formats | Size limit | Raw file persistence |
 |---|---|---:|---|
 | Workspace upload | PDF only | Up to and including 20 MiB in TypeScript; Python rejects sizes greater than 20 MiB | Full PDF in `documents.source_data` bytea. |
+| Drive bulk import | PDF only (Drive `application/pdf`; Google Docs, shortcuts and other types are ignored) | 20 MB per file; at most 500 PDFs and 5 subfolder levels per import | Full PDF in `documents.source_data`, shared (`user_id = NULL`). |
 | Chat attachment | PDF, JPEG, PNG, WebP, GIF | Strictly less than 5 MiB (`file.size >= 5 MiB` rejected) | PDF raw bytes discarded after processing; image bytes saved as `chat_attachments.image_data`. |
 
-Workspace TypeScript validation checks suffix and MIME; Python checks PDF suffix, size, and `%PDF-` magic bytes. Chat upload checks extension and MIME, checks PDF magic bytes, and validates supported image signatures in TypeScript. There is no malware scanning, PDF page-count cap, decompression-bomb guard, or content quarantine found.
+Workspace TypeScript validation checks suffix and MIME; Python checks PDF suffix, size, and `%PDF-` magic bytes. Chat upload checks extension and MIME, checks PDF magic bytes, and validates supported image signatures in TypeScript. The Drive import checks size and `%PDF-` after download. There is no malware scanning, PDF page-count cap, decompression-bomb guard, or content quarantine.
+
+**Handwritten notes** aren't supported well: pypdf finds no text in scanned pages, and Docling's OCR engines are trained on printed text. A vision-model fallback (e.g. Gemini) for pages with little text is a possible future addition.
 
 ### Processor execution
 
-`src/services/pdf-processor/main.py` constructs one global `DocumentConverter` via `parser.converter` and exposes:
+Both services (`src/services/pdf-processor/` with Docling, `src/services/pdf-processor-lite/` with pypdf) expose the same API, so the app can use either:
 
-- `GET /` — health-like response `{"message":"PDF Processor API is running"}`; no external health monitor config is present.
-- `POST /embed` — validates text length 1–20,000, calls the configured embedding client, returns one vector.
-- `POST /process-pdf` — validates and reads upload; writes a named temporary PDF; converts; chunks; embeds all chunk strings in batches; returns filename, page count, chunk count, chunks; removes temp file in `finally`.
+- `GET /` — `{ message, extractor: "docling" | "pypdf" }`; used by the app's health checks and extractor selection. No token required.
+- `POST /embed` — one text (1–20,000 characters) → one vector.
+- `POST /embed-batch` — a list of texts → vectors (used by the Drive import).
+- `POST /process-pdf` — validates and reads the upload; writes a temporary PDF; extracts and chunks it; embeds all chunks in batches; returns filename, extractor, page count and chunks with embeddings; removes the temp file in `finally`.
+- `POST /extract-pdf` — like `/process-pdf` but returns chunks without embeddings (used by the Drive import, which embeds separately).
 
-PDF conversion, chunking, and cleanup run inside an async FastAPI endpoint but the Docling conversion/chunking calls are synchronous. Embedding network requests are async. The service is called synchronously as part of the Next route request; no asynchronous job record or queue exists.
+All endpoints except `GET /` require `X-Processor-Token`. Docling conversion and chunking are synchronous inside async FastAPI endpoints; embedding requests are async. The Docling image downloads its layout, table and OCR models at build time (`warmup.py`), so it works offline; CI extracts a sample PDF in each image as a smoke test, the lite one under a 512 MB memory limit.
 
-`parser.py` defines `parse_pdf()` that exports Markdown/page/table counts, but the active `/process-pdf` endpoint does not call this function. `embeddings101.py` is commented-out provider selection, not active implementation. The checked-in `requirements.txt` does not list `docling`, `docling-core`, or `tiktoken`, despite active imports; processor installation therefore needs additional packages or a separately managed environment (not verified).
+`parser.py` defines `parse_pdf()`, which the active endpoints don't call. `embeddings101.py` is commented-out legacy code.
 
 ## 10. Frontend architecture
 
@@ -891,11 +1180,13 @@ PDF conversion, chunking, and cleanup run inside an async FastAPI endpoint but t
 |---|---|
 | `/` | Main chat workspace, recent conversations, settings/model selector, attachment composer, message/source rendering. |
 | `/auth` | Google/GitHub OAuth buttons and auth status. |
-| `/profile` | Current user's profile and sign out. |
-| `/upload` | Protected-by-UI workspace PDF upload screen; API enforces actual auth. |
-| `/resources/search` | Hybrid search results, document deduplication, pagination, source preview. |
+| `/profile` | Current user's profile, sign out, and a **Delete account** button with a confirmation dialog. |
+| `/upload` | Protected-by-UI workspace PDF upload screen; API enforces actual auth. Shows which extractor indexed the file. |
+| `/resources/search` | Hybrid search results, document deduplication, pagination, source preview; responsive with the same drawer and account menu as chat. |
+| `/admin/login` | Admin sign-in form. |
+| `/admin` | Admin dashboard: metrics and storage meter, users and documents lists in dialogs, Drive import with progress, scan notes and failures (with folder paths), extractor settings. |
 
-Root `layout.tsx` sets metadata, imports `globals.css`, and wraps pages in `ThemeProvider`. Chat/search/auth/upload/profile screens are client components. `SourcePreviewPanel` and `MarkdownContent` are reusable client components.
+Root `layout.tsx` sets metadata, imports `globals.css`, and wraps pages in `ThemeProvider`; `global-error.tsx` is the last-resort error screen and reports to Sentry. Chat/search/auth/upload/profile/admin screens are client components. `SourcePreviewPanel`, `MarkdownContent` and `ExtractionBadge` are reusable client components.
 
 ### State and data fetching
 
@@ -905,7 +1196,12 @@ Root `layout.tsx` sets metadata, imports `globals.css`, and wraps pages in `Them
 - Resource search state is local (`query`, results, page, loading/error, selected preview). Search form posts once per submit; deduplication by normalized title occurs client-side.
 - Workspace upload uses XHR for upload progress and a separate “processing” phase once bytes are sent. Chat attachments are selected locally, then posted only after the message is submitted; the chat screen shows staged files and per-file processing progress.
 - Assistant Markdown uses `react-markdown`, GFM, math plugins and KaTeX. It rewrites valid `[S#]` markers into clickable `#source-S#` links; clicking opens matching source preview.
-- Responsive CSS changes the chat sidebar to icon-only/narrow layouts and moves search PDF preview below the clicked result on mobile.
+- Responsive layout, following common chat-app patterns:
+  - **Phones:** the sidebar becomes a slide-in drawer with focus trapping and Escape to close; the composer grows as you type; source previews open as a full-screen sheet.
+  - **Tablets and desktop:** a collapsible sidebar and a side-by-side preview panel.
+  - **Account menu:** clicking the user's avatar opens a menu with Profile and Sign out.
+  - **Dialogs:** delete confirmations and the admin's user and document lists are modal dialogs that close on backdrop click or Escape and return focus afterwards.
+  - The search page uses the same patterns.
 
 No shared query cache or frontend data-fetching library is used. There is no client-side global store beyond theme context. Errors and loading states are rendered in each screen.
 
@@ -914,8 +1210,15 @@ No shared query cache or frontend data-fetching library is used. There is no cli
 ### Implemented controls
 
 - Better Auth sessions are DB-backed through Drizzle; auth state is exposed to the frontend through Better Auth React client.
-- Every application API route (except the Better Auth catch-all) checks for a session before processing.
-- Workspace retrieval includes user predicates on chunks and documents. Document file queries require both document ID and user ID.
+- Every user API route (except the Better Auth catch-all and `/api/health`) checks for a session before processing. Every admin route checks the HMAC-signed admin cookie.
+- Workspace retrieval includes user predicates on chunks and documents (own or shared). Document file queries require the document ID plus ownership or `user_id IS NULL`.
+- **Ownership tests** (`tests/ownership.test.ts`, run in CI against a real test database) create two users and check that neither can search, open, delete or reuse the other's documents, conversations or attachments, that both can read shared documents, and that signed-out requests are rejected.
+- **Rate limits** (Postgres-backed, per user or per hashed IP): search, chat, uploads, admin sign-in (15-minute window), and a global daily AI question cap that limits LLM spend. Limits are configurable with `RATE_LIMIT_*` and `AI_DAILY_QUESTION_LIMIT`.
+- **Admin access:** credentials only in environment variables, compared in constant time; 8-hour signed cookie (httpOnly, sameSite strict, secure in production); sign-in attempts rate-limited per IP.
+- **Processor access:** `X-Processor-Token` on every processor endpoint except the health check, compared in constant time; `https://` processor URLs required in production.
+- **Account deletion:** users can delete their account and all owned data; the admin can delete any user or document.
+- **Error reporting privacy:** Sentry turns off every data-collection category (user info, cookies, headers, bodies, query strings, local variables, AI inputs and outputs). Before sending, `scrubEvent` removes user details, cookies, headers, request bodies, query strings, environment data, breadcrumbs and stack-frame variables. It does **not** remove exception messages: `reportError()` and `global-error.tsx` send the error object as is. So user content stays out of Sentry only as long as callers follow the rule in `src/lib/observability/report-error.ts`: never put question text, document contents or credentials in error messages or context.
+- **Drive access:** the service account has a read-only Drive scope and can only see folders explicitly shared with it.
 - Conversation get/delete and attachment selection/deletion are owner-scoped. Chat attachment retrieval joins attachment ownership and chunk ownership.
 - Main PDF size/type and chat attachment type/size checks are server-side, with PDF signature validation in Python/chat route and image signature validation for chat images.
 - Query strings are capped at 2,000 characters. Attachment arrays are capped at five IDs. SQL data values are parameterized through Drizzle SQL templates.
@@ -923,27 +1226,34 @@ No shared query cache or frontend data-fetching library is used. There is no cli
 - PDF response is private, varies on Cookie, adds `X-Content-Type-Options: nosniff`, and limits reads to the owner.
 - `SourcePreviewPanel` accepts only `http:`/`https:` `sourceUrl` values before iframe embedding.
 
-### Missing or not verified
+### Missing or weak
 
-- No rate limiting, abuse quotas, user-level document quota, CAPTCHA, or request throttling is present.
-- No explicit API-origin/CSRF policy is visible for application POST/DELETE routes beyond Better Auth's cookie integration; deployment cookie/origin behavior is not verified.
-- The PDF processor has no authentication in `main.py`; it must be network-restricted if deployed separately.
+- No per-user document or storage quota and no CAPTCHA; the database-wide storage meter is informational only.
+- No explicit API-origin/CSRF policy for application POST/DELETE routes beyond Better Auth's cookie handling and the admin cookie's `sameSite=strict`.
+- Single shared admin account: no per-admin identities, roles or multi-factor sign-in.
+- The Docling processor runs on a personal computer and is reachable through a public `trycloudflare.com` URL; the processor token is its only protection, so the token must be strong and rotated if exposed.
+- Secrets pasted into chat tools or tickets (database URLs, the Drive service-account key, processor token) must be rotated; the repository holds none, but operational hygiene is outside the code.
 - No antivirus/malware scanning, PDF sandbox, URL-fetching service, or file-content sanitization beyond parser/signature checks.
 - No explicit CSP, security-header policy, or iframe sandbox is configured in `next.config.ts`. The external source iframe does not set `sandbox`.
 - Raw workspace PDFs and images are in PostgreSQL bytea. Encryption-at-rest configuration is delegated to the DB host and not verified here.
-- No audit log for data access/deletion is present. Errors can log stack traces and provider error bodies (truncated to 2,000 chars); review production log access/retention.
+- No audit log for data access or deletion (admin deletes included). Server logs can contain stack traces and provider error bodies (truncated to 2,000 chars); review production log access and retention.
 - OAuth provider credentials are optional, so an incomplete deployment can show auth UI but fail to initialize a selected provider. Environment coverage in production is not verified.
 - `auth.ts` still configures Better Auth `appName: "RagApp"` while visible UI/metadata are branded “SOR Study Assistant”; this is a branding/configuration inconsistency, not an authorization issue.
 
 ## 12. Asynchronous work and performance
 
-There is no queue, scheduler, background worker, workflow orchestrator, or cache implementation in the repository. Upload, parse, chunk, embed, database writes, query retrieval, question rewrite, model generation, and memory summary are all request-scoped operations. Browser calls are asynchronous, but processing is not deferred from the API response.
+The only background work is the **Google Drive bulk import**, a Vercel Workflow. Its orchestration function is deterministic and only calls `"use step"` functions: read the folder ID, list one folder page, save PDFs, set the scan note, pick the next pending files, process one PDF, update counters, finish the batch. Each step's result is recorded, so a crash or redeploy resumes from the last completed step, and a failed step retries without repeating earlier ones. Only one import can be active at a time (partial unique index). There is no general job queue, scheduler or cache.
+
+User uploads, chat attachments, retrieval, question rewrite, model generation and memory summary are request-scoped: browser calls are asynchronous, but processing isn't deferred from the API response.
 
 Timeouts/batching found:
 
 | Operation | Behavior |
 |---|---|
-| Workspace PDF processor call | 180-second AbortSignal timeout; route has no `maxDuration` export. |
+| Workspace PDF processor call | 180-second AbortSignal timeout; route has no `maxDuration` export. Docling health check: 5 seconds. |
+| Drive import (per PDF) | Download 120 s; extraction 180 s; 3 PDFs in parallel; up to 3 attempts with 2 s × attempt backoff for transient failures. |
+| Drive folder scan | One durable step per folder page (up to 1,000 items); stops at 500 PDFs or 5 levels. |
+| Health check database probe | 3-second deadline, opt-in with `?db=1`. |
 | Chat attachment processor call | 180-second timeout; route exports `maxDuration = 240`. |
 | Chat search | Route exports `maxDuration = 300`; answer fetch timeout is 240 seconds per try and can retry. |
 | Query embedding proxy | 60-second timeout; no retry in TypeScript. |
@@ -952,18 +1262,19 @@ Timeouts/batching found:
 | Standalone question rewrite | 20-second timeout, no retry; failure falls back to original question. |
 | DB chunk writes | Workspace and attachment inserts are split into batches of 50. |
 
-Potential bottlenecks: Docling CPU/memory use occurs synchronously inside request workers; request bodies and files are buffered into memory; workspace PDFs up to 20 MiB and images up to five 5-MiB attachments can be moved through request/DB/model paths; bytea storage can enlarge DB backups and range reads use base64 encoding; HNSW filtering by user may affect recall/performance; repeated image bytes are included in every conversation answer context once attached. No cache exists for embeddings, retrieval results, or model output.
+Potential bottlenecks: the free-tier pypdf host is slow to wake and has little memory; Docling runs on one personal computer, so throughput depends on that machine and its connection; Gemini free-tier rate limits slow large imports; request bodies and files are buffered into memory; workspace PDFs up to 20 MiB and images up to five 5-MiB attachments can be moved through request/DB/model paths; bytea storage can enlarge DB backups and range reads use base64 encoding; HNSW filtering by user may affect recall/performance; repeated image bytes are included in every conversation answer context once attached. No cache exists for embeddings, retrieval results, or model output.
 
 ## 13. Deployment and infrastructure
 
 ### Confirmed configuration
 
-- Next scripts: `npm run dev`, `npm run build`, `npm run start`; no custom server entrypoint.
-- Database URL feeds `drizzle-orm/neon-http`; package is `@neondatabase/serverless`.
-- Python service README starts `uvicorn main:app --reload --port 8000` from `src/services/pdf-processor`.
-- `PDF_PROCESSOR_URL` defaults to `http://localhost:8000` in upload, attachment, and embedding proxy modules.
-- Python embedding endpoint defaults to `http://localhost:1235/v1`.
-- No deployment platform or production service URL is checked in. No Dockerfile, Compose, Helm/Kubernetes, serverless config, or CI/CD pipeline was found. `.vercel` is ignored; README's Vercel section is generic only.
+- Next scripts: `npm run dev`, `npm run build`, `npm run start`, `npm test` (unit tests), `npm run test:ownership`, `npm run eval:rag`, `npm run db:migrate`; no custom server entrypoint.
+- **Vercel** hosts the app: production from `main`, a preview deployment per pull request. `next.config.ts` wraps the config in `withWorkflow`.
+- **Neon:** production and dev branches. Vercel's Production `DATABASE_URL` points to production; Preview and local `.env` point to dev.
+- **Processors:** each has a `Dockerfile` (`python:3.12-slim`). `processor-image.yml` builds and smoke-tests both images and pushes them to Docker Hub on `main`. The lite image runs on Render; the Docling image runs on an admin PC behind a Cloudflare quick tunnel (see `docs/DOCLING_LOCAL_SETUP.md`, `scripts/docling.ps1`).
+- **CI** (`ci.yml`): `next typegen`, `tsc --noEmit`, lint, unit tests, ownership tests (with the `TEST_DATABASE_URL` secret), `next build`, and a Python syntax check of both processors.
+- `PDF_PROCESSOR_URL` defaults to `http://localhost:8000` in development.
+- `LAUNCH_CHECKLIST.md` lists the operational steps before launch (secrets rotation, Sentry test event, uptime monitor on `/api/health`, and others).
 
 ### Environment variables (names and purposes; values omitted)
 
@@ -979,12 +1290,15 @@ Potential bottlenecks: Docling CPU/memory use occurs synchronously inside reques
 | `GROQ_API_KEY` | Required for the primary Groq answer and Groq memory/rewrite calls. |
 | `GEMINI_API_KEY` | Gemini fallback chat model. |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Enable the admin dashboard when both are set. |
-| `GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY` | Google Drive bulk import. |
-| `RATE_LIMIT_*` | Optional limits for search, chat, uploads (`RATE_LIMIT_UPLOAD_LOGIN`) and admin sign-in (`RATE_LIMIT_ADMIN_LOGIN`); see `.env.example`. |
+| `GOOGLE_DRIVE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_DRIVE_SERVICE_ACCOUNT_PRIVATE_KEY` | Google Drive bulk import. The key is the `private_key` value from the service account's JSON file; any common pasted form (escaped `\n`, quotes, the whole JSON file) is accepted. |
+| `RATE_LIMIT_*` | Optional limits for search, chat, uploads (`RATE_LIMIT_UPLOAD_LOGIN`) and admin sign-in (`RATE_LIMIT_ADMIN_LOGIN`), and the window length (`RATE_LIMIT_WINDOW_HOURS`); see `.env.example`. |
+| `AI_DAILY_QUESTION_LIMIT` | Global cap on chat questions per 24 hours across all users (LLM spend control). |
+| `DATABASE_STORAGE_LIMIT_MB` | The database size limit shown on the admin storage meter. |
+| `NEXT_PUBLIC_SENTRY_DSN` | Enables Sentry error reporting when set; empty in development and CI. |
 | `GEMINI_API_KEY` (processors) | The Python processors also need it, for embeddings. Set it in both the Next.js and the processor environments. |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL` | Python processors only (embedding provider and model); not part of the Next.js environment. |
 
-Python-specific values are read with `os.getenv` and are not validated by the Next.js `serverEnv` schema. Python version and deployment runtime are not declared.
+Python-specific values (`PDF_PROCESSOR_TOKEN`, `GEMINI_API_KEY`, `EMBEDDING_*`) are read with `os.getenv` and are not validated by the Next.js `serverEnv` schema. The Docling URL isn't an environment variable: it's stored in `app_settings` from the admin dashboard, because the quick-tunnel URL changes on every start.
 
 ## 14. Error handling and logging
 
@@ -996,15 +1310,24 @@ Python-specific values are read with `os.getenv` and are not validated by the Ne
 - Summary errors are logged and tolerated; rewrite errors are logged and the original question is reused.
 - Browser pages parse JSON through a shared `readJson` helper in the chat page; upload displays XHR progress and server messages; search displays an error state; auth displays OAuth failures.
 
-Gaps: not all list/detail/delete/file routes catch database errors; no global structured error schema; several multi-step DB changes are nontransactional; processor returns `str(e)` for some runtime errors and hides other exception detail behind a generic message; no distributed trace/request ID or metrics are implemented.
+- Drive import failures are stored per file (`bulk_import_files.error`) and shown in the dashboard with the folder path; transient errors retry automatically and the admin can retry failed files. A Drive key or permission problem fails the start request with a readable message.
+- **Sentry:** `instrumentation.ts` and `instrumentation-client.ts` initialize Sentry when `NEXT_PUBLIC_SENTRY_DSN` is set; `onRequestError` captures unhandled route errors, `global-error.tsx` captures root-layout crashes, and `reportError()` sends handled server errors (e.g. failed admin deletes). Every event passes through `scrubEvent`.
+- `/api/health` gives uptime monitors a single URL to watch (processor, and optionally database).
+
+Gaps: not all list/detail/delete/file routes catch database errors; no global structured error schema; several multi-step DB changes are nontransactional; processor returns `str(e)` for some runtime errors and hides other exception detail behind a generic message; no distributed tracing or request IDs.
 
 ## 15. Design decisions and trade-offs
 
 The following are engineering interpretations based on the code, not documented ADRs:
 
-- **Separate Python processor:** Docling and embedding dependencies are Python-centric, so a FastAPI boundary allows the Next server to delegate parsing/chunking and share the same embedding implementation for both ingestion and queries. Cost: another runtime to deploy and secure, plus HTTP timeout coupling.
+- **Separate Python processors:** Docling and embedding dependencies are Python-centric, so a FastAPI boundary allows the Next server to delegate parsing/chunking and share the same embedding implementation for both ingestion and queries. Cost: more runtimes to deploy and secure, plus HTTP timeout coupling.
+- **Two extractors with one API:** Docling is too heavy for free hosting, so the always-on service is a small pypdf build, and Docling runs on an admin's computer behind a tunnel when better extraction (tables, layout, OCR) is wanted. Identical endpoints and embeddings let the app switch per request, with automatic fallback. Cost: Docling availability depends on that computer, and its tunnel URL changes on every start.
+- **Drive import as a durable workflow:** a folder of hundreds of PDFs can't finish inside one HTTP request. Vercel Workflow gives per-step retries and resumption without running a separate queue or worker. The 5-level and 500-PDF limits keep one import bounded in time and cost.
+- **Shared library via `user_id = NULL`:** the simplest way to make admin-imported notes visible to everyone while keeping user uploads private. It needs no ACL tables; the cost is that "shared" is all-or-nothing.
+- **Rate limits in Postgres:** no extra service (Redis) is needed; an SQL function with an advisory lock makes each check atomic. Cost: one database round trip per limited request.
+- **Env-configured single admin:** quick to set up and separate from student accounts, at the cost of no per-admin identity or audit trail.
 - **Postgres + pgvector:** Relational ownership, resource metadata, vectors, messages, and source bytes are kept together. It simplifies joins/authorization and avoids a separate vector store; vector/full-text scale and large bytea growth are likely future constraints.
-- **Neon HTTP driver:** A serverless-friendly DB transport fits a Next runtime with potentially short-lived server workers. Actual hosting/provider is inferred from the package and driver, not proven.
+- **Neon HTTP driver:** A serverless-friendly DB transport fits Vercel's short-lived functions; Neon branches give a cheap, isolated dev copy of production.
 - **Hybrid retrieval:** The 80/20 semantic/lexical score is designed to combine conceptual similarity and exact terms. The semantic floor prevents lexical-only false positives. The threshold and ranking need evaluation against actual course documents.
 - **Separate attachment schema:** Conversation files are isolated from durable workspace documents and can be deleted with conversations. PDF attachment raw bytes are discarded after processing, while images are kept because inference requires image content.
 - **Provider fallback:** Groq primary with Gemini fallback improves answer availability; image support routes to Gemini for the current text-only primary. Provider switch logic is duplicated/limited rather than a plug-in abstraction.
@@ -1014,18 +1337,19 @@ The following are engineering interpretations based on the code, not documented 
 
 | Priority | Finding | Impact | Practical improvement |
 |---|---|---|---|
-| **Critical** | Migration folders contain overlapping DDL; `20261205174041_slow_ares` repeats documents/chunk DDL from earlier migrations without idempotent guards. No migration journal was found. | Fresh DB setup or upgrades can stop midway or diverge from the Drizzle schema. | Reconcile migrations against a known schema, add/restore Drizzle journal metadata, and verify a clean database migration in CI before further schema changes. |
-| **High** | Workspace document insert and chunk batches are not transactional. | Failed chunk insertion can leave a duplicate-blocking document with incomplete searchable content. | Wrap document and all chunk inserts in a transaction or stage and atomically publish only after all batches succeed; add cleanup/retry semantics. |
-| **High** | PDF processing and LLM/retrieval are synchronous HTTP work; no queue/worker. | Long files or provider latency can exceed host limits, tie up workers, and make retries expensive. | Add a durable job queue/status model if processing volume requires it; otherwise enforce explicit platform limits and cap pages/tokens. |
-| **High** | Python requirements omit active imports (`docling`, `docling_core`, `tiktoken`) and are unpinned. | Reproducible installs can fail or produce incompatible parser/model behavior. | Declare and pin the complete processor dependency set; document supported Python version and build the service artifact in CI. |
-| **High** | No deployment/infrastructure definition for the Python processor or embedding endpoint. Defaults use localhost. | Production Next runtime may not reach processor or local model service; AI-related endpoints can fail entirely. | Provide deployment-specific service URLs/network policy and health/readiness checks; document which component hosts the embedding model. |
-| **High** | No rate limiting, per-user quotas, or per-page cap. | Authenticated users can trigger expensive parsing, embeddings, repeated LLM calls, and large DB storage. | Add route limits, upload quotas, page-count/token caps, and provider usage monitoring. |
+| **Critical** | Migration folders contain overlapping DDL; `20261205174041_slow_ares` repeats documents/chunk DDL from earlier migrations without idempotent guards. | A brand-new database can't be built by replaying all migrations; existing databases (production, dev branches) are fine because their history is recorded. | Squash the early migrations into one baseline, or make them idempotent, and test a clean migration run in CI. |
+| **High** | Workspace document insert and chunk batches are not transactional (user uploads). | Failed chunk insertion can leave a duplicate-blocking document with incomplete searchable content. | Wrap document and all chunk inserts in a transaction, or use the Drive import's pattern (`status = processing` until all chunks are written). |
+| **High** | User uploads and chat processing are synchronous HTTP work. | Long files or provider latency can exceed host limits and make retries expensive. | Move large uploads onto the workflow pattern already used for Drive imports, or cap pages and tokens. |
+| **High** | Docling depends on one personal computer and a quick tunnel whose URL changes on every start. | Docling extraction is often unavailable; the admin must paste a new URL each time. Uploads still work through pypdf fallback. | Use a named Cloudflare tunnel or ngrok reserved domain for a stable URL, or host Docling on a paid instance if needed. |
+| **High** | No per-user upload or storage quota, and no page-count cap; PDFs are stored in the database. | Rate limits slow abuse, but storage can still grow until the Neon limit. | Add per-user quotas and a page cap; consider object storage for original PDFs. |
+| **Medium** | Handwritten or scanned PDFs extract poorly with both pypdf and Docling OCR. | Such notes are indexed with little or no text and can't be found. | Add a vision-model fallback (e.g. Gemini) for pages with little text. |
 | **Medium** | LLM “provider abstraction” is a fixed Groq/Gemini branch; current model list contains only GPT-OSS 120B. | New models/providers require code edits; vision-model IDs are not selectable through current model API. | Make provider/model capability config explicit and validate server-side; expose only models that are actually supported. |
 | **Medium** | Embedding dimension is hard-coded across Python, TypeScript validation, and DB schemas. | Changing model/dimensions requires synchronized migration and full re-embedding; mixed vectors cannot be queried. | Store embedding model/version metadata and plan index/table migration with re-embedding before provider changes. |
 | **Medium** | Attachment PDF retrieval uses top-N cosine distance with no minimum threshold. | Weak attachment matches may be included as context, particularly when an attached PDF is unrelated. | Calibrate an attachment similarity cutoff and return diagnostic scores to internal logs/telemetry. |
 | **Medium** | Every conversation attachment is loaded into each follow-up context; images are re-encoded to base64 for each request. | Repeated image payloads and old PDFs consume latency/context; five 5-MiB images can be a large request. | Add per-message attachment selection, image-size/total-context caps, and attachment lifecycle controls. |
 | **Medium** | Resource deduplication is by normalized title in the UI, not document ID/content hash. | Two distinct files with the same title are collapsed into one result; server still returns chunks. | Deduplicate by document ID, or make title-level grouping explicit in the result model. |
-| **Medium** | Workspace resource CRUD is incomplete: no listing/edit/delete endpoint or UI was found. | Users can upload but cannot remove a bad/obsolete workspace document through the UI. | Add owner-scoped resource management only if product requirements call for it, including cascaded chunk deletion. |
+| **Medium** | Users can't list, rename or delete their own documents; only the admin can delete documents. | A user who uploads the wrong file needs the admin (or account deletion) to remove it. | Add an owner-scoped "My documents" list with delete, reusing the admin delete logic. |
+| **Medium** | Single env-configured admin with no audit log. | Admin actions (deletes, imports) can't be attributed or reviewed. | Add an admin action log table; consider admin roles on Better Auth users. |
 | **Medium** | Some multi-step deletes and writes are not transactional; document reads and conversation API errors can propagate unformatted. | Partial state and inconsistent error surfaces are possible. | Use transactions where multiple rows must change together; standardize route error handling and DB failure responses. |
 | **Low** | Client-side user/model/theme preferences are localStorage-only; server Better Auth app name remains `RagApp` while UI says SOR Study Assistant. | Settings do not sync across devices; provider/browser branding can be inconsistent. | Decide whether preferences should be user-level and align Better Auth app name with current visible brand. |
 | **Low** | `parser.py`, commented `embeddings101.py`, unused environment declarations, and sample schema file remain alongside active paths. | Increases onboarding ambiguity and risk of configuring inactive code. | Clearly label/remove only after confirming no deployment scripts depend on them; document active configuration. |
@@ -1036,36 +1360,47 @@ The following are engineering interpretations based on the code, not documented 
 
 | Service/module | Responsibility |
 |---|---|
-| Browser UI | OAuth entry, chat, conversation history, workspace PDF upload, hybrid search, settings, theme and preview interactions. |
-| Next.js App Router | Pages plus authenticated REST route handlers and orchestration. |
-| Better Auth | OAuth/session/account lifecycle, persisted through Drizzle. |
-| Drizzle/Neon PostgreSQL | Relational data, PDF/image bytes, JSON metadata, pgvector embeddings and indexes. |
-| Retrieval library | Query embedding proxy, hybrid candidate selection, 0.8/0.2 score and threshold. |
+| Browser UI | OAuth entry, chat, conversation history, workspace PDF upload, hybrid search, profile and account deletion, admin dashboard, theme and preview interactions; responsive on all screen sizes. |
+| Next.js App Router (Vercel) | Pages plus authenticated, rate-limited REST route handlers and orchestration. |
+| Better Auth | OAuth/session/account lifecycle and account deletion, persisted through Drizzle. |
+| Admin auth | Env-configured admin, signed 8-hour cookie, rate-limited sign-in. |
+| Drizzle/Neon PostgreSQL | Relational data, PDF/image bytes, JSON metadata, pgvector embeddings and indexes, imports, settings, rate-limit events; separate production and dev branches. |
+| Retrieval library | Query embedding proxy, hybrid candidate selection over own and shared documents, 0.8/0.2 score and 0.60 threshold. |
 | Chat/AI modules | Memory summary, standalone question rewrite, grounded prompt, Groq/Gemini call, citations. |
-| FastAPI PDF processor | PDF validation, Docling conversion, hybrid chunking, embedding endpoint. |
-| Embedding provider | 1,024-dimensional vectors through OpenAI-compatible API; local endpoint default, cloud option in README/config. |
-| Groq / Gemini | Non-streamed LLM answer, rewrite/summary, fallback and current image reasoning. |
+| Drive import workflow | Durable folder walk (5 levels, 500 PDFs), download, extraction, embedding and persistence of shared documents. |
+| pypdf processor (Render) | Always-on extraction and all query embeddings. |
+| Docling processor (admin PC) | Optional higher-quality extraction through a Cloudflare tunnel, with automatic pypdf fallback. |
+| Gemini embeddings | 1,024-dimensional vectors (`gemini-embedding-001`) for every document and query. |
+| Groq / Gemini chat | Non-streamed LLM answer, rewrite/summary, fallback and image reasoning. |
+| Sentry | Privacy-scrubbed error reporting. |
 
 ### Complete high-level flow
 
 ```mermaid
 flowchart LR
   User[Authenticated student]
+  Admin[Administrator]
   UI[Next.js client pages]
   API[Next.js API routes]
   Auth[Better Auth sessions and OAuth]
   DB[(PostgreSQL + pgvector)]
-  PDF[FastAPI + Docling]
-  Embeddings[OpenAI-compatible embedding model]
+  PDF[pypdf or Docling processor]
+  Embeddings[Gemini embeddings]
   Retrieval[Hybrid vector and full-text retrieval]
   LLM[Groq primary / Gemini fallback]
+  WF[Drive import workflow]
+  Drive[Google Drive]
   User --> UI
+  Admin --> UI
   UI --> API
   UI --> Auth
   API --> Auth
   API --> PDF
+  API --> WF
+  WF --> Drive
+  WF --> PDF
+  WF --> DB
   PDF --> Embeddings
-  API --> Embeddings
   API --> Retrieval
   Retrieval --> DB
   API --> DB
@@ -1077,22 +1412,20 @@ flowchart LR
 
 ### Environment and external integration checklist
 
-External integrations evidenced in code: Google OAuth, GitHub OAuth, Neon-compatible PostgreSQL, Groq Chat Completions, Gemini's OpenAI-compatible Chat Completions endpoint, and an OpenAI-compatible embedding endpoint (local default / OpenAI documented alternative). Docling is an in-process Python package, not a hosted integration. No object storage, analytics, telemetry, email provider, workflow engine, or queue integration was found.
+External integrations: Google OAuth, GitHub OAuth, Neon PostgreSQL, Groq Chat Completions, Gemini (OpenAI-compatible chat and `gemini-embedding-001` embeddings), Google Drive API (service account, read-only), Vercel Workflow, Sentry, Cloudflare quick tunnels (Docling), Docker Hub and Render (processor hosting), GitHub Actions and CodeRabbit (CI and review). No object storage, analytics, email provider or general job queue.
 
-### Implemented vs not implemented / not verified
+### Implemented vs not implemented
 
-**Implemented:** user-scoped OAuth sessions; workspace PDF ingestion and exact-byte dedupe; stored document bytes and searchable chunks; hybrid resource search; chat answers grounded in retrieved resources; source citations and PDF preview; conversation persistence/memory; separate chat PDF/image attachments; Groq/Gemini fallback; per-user conversation delete; theme persistence.
+**Implemented:** user-scoped OAuth sessions; self-service account deletion; workspace PDF ingestion and exact-byte dedupe; Google Drive bulk import into a shared library (subfolders up to 5 levels, at most 500 PDFs, retries, progress, folder paths); two extractors with automatic fallback; stored document bytes and searchable chunks; hybrid resource search over own and shared documents; grounded chat answers; source citations and PDF preview; conversation persistence and memory; chat PDF and image attachments; Groq/Gemini fallback; admin dashboard (metrics, storage, users and documents with delete, imports, extractor settings); rate limits and a daily AI cap; health endpoint; Sentry with scrubbing; ownership tests and a retrieval eval in CI and scripts; responsive UI; theme persistence.
 
-**Not implemented or not found:** email/password UX; admin/role-based access; resource edit/delete/list screen; workspace resource CRUD APIs; dedupe for chat attachments; background job queue; object storage; external telemetry; user-level quotas/rate limiting; streaming LLM output; automated migration verification pipeline; deployment manifest for the Python service and embedding endpoint.
-
-**Not verified:** live database schema/migration state, active provider credentials/models beyond hard-coded defaults, production hosting/platform, Python runtime/dependency installation, remote source URL ingestion, and operational observability.
+**Not implemented:** email/password sign-in; multiple admins or roles; users managing their own documents; per-user quotas; dedupe for chat attachments; object storage; streaming LLM output; clean-database migration test; handwriting recognition.
 
 ### Senior engineer onboarding priorities
 
-1. Resolve migration history and establish a repeatable clean-database setup before making schema changes.
-2. Run/operate the Python processor and embedding endpoint as explicit services; document their dependency and network boundaries.
-3. Make workspace document + chunk persistence atomic and recoverable.
-4. Add operational controls around synchronous CPU/LLM work (limits, quotas, timeouts and monitoring).
-5. Preserve the 1,024-dimension embedding contract or plan a complete migration/re-embedding process before model changes.
-6. Keep authorization predicates on every new document, message, and attachment query; the existing design depends on per-user filtering in application SQL.
+1. Work against the Neon **dev** branch; apply new migrations to dev first and to production before deploying code that needs them.
+2. Keep authorization predicates on every new document, message and attachment query (`user_id = me`, or `user_id IS NULL` for shared reads), and extend `tests/ownership.test.ts` when adding routes.
+3. Resolve the early migration overlap so a clean database can be built from scratch.
+4. Make user-upload document and chunk persistence atomic, following the Drive import's `processing` → `indexed` pattern.
+5. Preserve the 1,024-dimension Gemini embedding contract, or plan a full re-embedding before changing models.
+6. Treat the Docling tunnel as optional: every path must keep working with pypdf alone.
 
