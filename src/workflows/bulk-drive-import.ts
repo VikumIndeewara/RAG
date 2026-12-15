@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { randomUUID, createHash } from "node:crypto";
 import { db } from "@/app/db/db";
 import { bulkImportBatches, bulkImportFiles } from "@/app/db/schemas/bulk-import-schema";
@@ -44,6 +44,9 @@ export async function processBulkDriveImport(batchId: string, skipFolderScan = f
   "use workflow";
   await markBatchProcessing(batchId);
 
+  // Once this run pauses the batch, a resume or retry starts a new run that owns it, so a
+  // later failure here must not mark the batch failed.
+  let ownsBatch = true;
   try {
     if (!skipFolderScan) {
       // Walk the folder and its subfolders; each folder page and each save is a durable step.
@@ -60,6 +63,7 @@ export async function processBulkDriveImport(batchId: string, skipFolderScan = f
 
     while (true) {
       if (await pauseIfRequested(batchId)) {
+        ownsBatch = false;
         await refreshBatchCounts(batchId);
         return;
       }
@@ -79,7 +83,7 @@ export async function processBulkDriveImport(batchId: string, skipFolderScan = f
     await refreshBatchCounts(batchId);
     await finishBatch(batchId);
   } catch (error) {
-    await failBatch(batchId);
+    if (ownsBatch) await failBatch(batchId);
     throw error;
   }
 }
@@ -189,9 +193,12 @@ async function processOneDrivePdf(fileRowId: string) {
       await db.update(documents).set({ status: "indexed" }).where(eq(documents.id, documentId));
       await db.update(bulkImportFiles).set({ status: "indexed", documentId, error: null, updatedAt: new Date() })
         .where(eq(bulkImportFiles.id, fileRowId));
-      // Embedding works again, so an earlier quota warning no longer applies.
+      // Embedding works again, so a per-minute warning no longer applies. The daily-quota notice
+      // stays until the admin resumes or retries. The PDF is indexed even if this update fails.
       await db.update(bulkImportBatches).set({ quotaNotice: null, updatedAt: new Date() })
-        .where(and(eq(bulkImportBatches.id, file.batchId), isNotNull(bulkImportBatches.quotaNotice)));
+        .where(and(eq(bulkImportBatches.id, file.batchId), isNotNull(bulkImportBatches.quotaNotice),
+          ne(bulkImportBatches.quotaNotice, DAILY_QUOTA_NOTICE)))
+        .catch((error) => console.error("Could not clear the Drive import quota notice:", error));
       return { ok: true as const };
     } catch (error) {
       const dailyQuota = error instanceof EmbeddingQuotaError && error.quota === "day";
@@ -199,9 +206,11 @@ async function processOneDrivePdf(fileRowId: string) {
       if (dailyQuota && await pauseForDailyQuota(file.batchId, fileRowId)) return { ok: true as const };
       if (!retryable || attempt === MAX_ATTEMPTS) {
         if (error instanceof EmbeddingQuotaError) {
+          // A per-minute warning never replaces the daily-quota notice.
           await db.update(bulkImportBatches)
             .set({ quotaNotice: dailyQuota ? DAILY_QUOTA_NOTICE : MINUTE_QUOTA_NOTICE, updatedAt: new Date() })
-            .where(eq(bulkImportBatches.id, file.batchId));
+            .where(and(eq(bulkImportBatches.id, file.batchId), dailyQuota ? undefined
+              : or(isNull(bulkImportBatches.quotaNotice), ne(bulkImportBatches.quotaNotice, DAILY_QUOTA_NOTICE))));
         }
         return { ok: false as const, error: error instanceof Error ? error.message : "PDF indexing failed." };
       }

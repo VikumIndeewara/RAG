@@ -268,7 +268,7 @@ export function AdminDashboard() {
                 {batch.status === "paused" && <p className="admin-import-hint">Paused. {Math.max(0, batch.totalFiles - processed).toLocaleString()} PDFs are waiting; resume to continue where it stopped.</p>}
                 {batch.failures.length > 0 && <div className="admin-import-failures"><p>Failed PDFs</p><ul>{batch.failures.map((failure) => <li key={failure.id}>
                   <div><span>{failure.folderPath ? <><span className="admin-import-path">{failure.folderPath.replaceAll("/", " / ")} / </span>{failure.filename}</> : failure.filename}</span><small>{failure.error}</small></div>
-                  <DeleteButton label="Delete" warning={`Delete the import record for ${failure.filename} and its failed document entry? Retry will no longer include it.`} onConfirm={() => deleteFailedFile(batch.id, failure.id)} />
+                  {!running && <DeleteButton label="Delete" warning={`Delete the import record for ${failure.filename} and its failed document entry? Retry will no longer include it.`} onConfirm={() => deleteFailedFile(batch.id, failure.id)} />}
                 </li>)}</ul>
                   {batch.failedFiles > batch.failures.length && <small>Showing the first {batch.failures.length} failures.</small>}
                 </div>}

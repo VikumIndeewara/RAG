@@ -15,17 +15,17 @@ export async function POST(_request: Request, { params }: RouteContext) {
 
   let claimed = false;
   let workflowStarted = false;
+  let previousNotice: string | null = null;
   try {
+    const [batch] = await db.select({ quotaNotice: bulkImportBatches.quotaNotice }).from(bulkImportBatches)
+      .where(eq(bulkImportBatches.id, batchId)).limit(1);
+    if (!batch) return Response.json({ error: "Import batch not found." }, { status: 404 });
+    previousNotice = batch.quotaNotice;
     // Claiming the active slot fails with 23505 while another import runs.
     const updated = await db.update(bulkImportBatches).set({ status: "queued", active: true, quotaNotice: null, updatedAt: new Date() })
       .where(and(eq(bulkImportBatches.id, batchId), eq(bulkImportBatches.status, "paused")))
       .returning({ id: bulkImportBatches.id });
-    if (!updated.length) {
-      const [batch] = await db.select({ id: bulkImportBatches.id }).from(bulkImportBatches)
-        .where(eq(bulkImportBatches.id, batchId)).limit(1);
-      if (!batch) return Response.json({ error: "Import batch not found." }, { status: 404 });
-      return Response.json({ error: "Only a paused import can be resumed." }, { status: 409 });
-    }
+    if (!updated.length) return Response.json({ error: "Only a paused import can be resumed." }, { status: 409 });
     claimed = true;
     const run = await start(processBulkDriveImport, [batchId, true]);
     workflowStarted = true;
@@ -38,7 +38,7 @@ export async function POST(_request: Request, { params }: RouteContext) {
     }
     // If the workflow did not start, put the batch back to paused so it can be resumed again.
     if (claimed && !workflowStarted) {
-      await db.update(bulkImportBatches).set({ status: "paused", active: false, updatedAt: new Date() })
+      await db.update(bulkImportBatches).set({ status: "paused", active: false, quotaNotice: previousNotice, updatedAt: new Date() })
         .where(eq(bulkImportBatches.id, batchId)).catch(() => undefined);
     }
     reportError(error, { area: "admin", step: "resume-drive-import" });

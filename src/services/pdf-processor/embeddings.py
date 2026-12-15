@@ -44,9 +44,10 @@ _RPM_BUDGET = max(1, int(RPM_LIMIT * 0.9))
 _TPM_BUDGET = {"query": int(TPM_LIMIT * 0.9), "document": int(TPM_LIMIT * 0.75)}
 # A batch never needs more than one minute's document budget.
 MAX_BATCH_TOKENS = min(int(os.getenv("EMBEDDING_MAX_BATCH_TOKENS", "20000")), _TPM_BUDGET["document"])
-# How long one create_embeddings call may wait in total for room under the
-# per-minute limits before it gives up with a 429. Keeps the call well under the
-# callers' 180-second deadline.
+# How long one create_embeddings call may spend waiting in total (for room under
+# the per-minute limits, or between retries) before it gives up with a 429. A
+# request starts only before this deadline and lasts at most
+# REQUEST_TIMEOUT_SECONDS, so the call ends well under the callers' 180 seconds.
 _MAX_WAIT_SECONDS = {"query": 20.0, "document": 75.0}
 _MAX_RETRY_DELAY_SECONDS = 60.0
 
@@ -173,9 +174,12 @@ async def _embed_gemini(batch: list[str], task: EmbeddingTask, deadline: float) 
         output_dimensionality=DIMENSIONS,
     )
 
-    await _limiter.acquire(sum(estimate_tokens(text) for text in batch), task, deadline)
+    tokens = sum(estimate_tokens(text) for text in batch)
     for attempt in range(1, MAX_ATTEMPTS + 1):
         delay = 2 ** attempt
+        quota_error: EmbeddingQuotaError | None = None
+        # Every attempt is a request against the per-minute limits, so each one is counted.
+        await _limiter.acquire(tokens, task, deadline)
         try:
             response = await asyncio.wait_for(
                 client.aio.models.embed_content(model=model, contents=batch, config=config),
@@ -201,8 +205,17 @@ async def _embed_gemini(batch: list[str], task: EmbeddingTask, deadline: float) 
                         "minute", retry_after=retry_after,
                     ) from error
                 delay = max(delay, retry_after or 0)
+                quota_error = EmbeddingQuotaError(
+                    "The embedding provider's per-minute rate limit was hit; try again shortly.",
+                    "minute", retry_after=retry_after,
+                )
             elif (error.code or 0) < 500 or attempt == MAX_ATTEMPTS:
                 raise RuntimeError(f"Embedding provider request failed: {error}") from error
+        # Retry sleeps share the call's deadline, so the caller gets an answer before it gives up.
+        if time.monotonic() + delay > deadline:
+            if quota_error:
+                raise quota_error
+            raise RuntimeError("Embedding provider kept failing; try again shortly.")
         await asyncio.sleep(delay)
 
     embeddings = response.embeddings or []
