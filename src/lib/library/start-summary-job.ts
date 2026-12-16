@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import { start } from "workflow/api";
 import { reportError } from "@/lib/observability/report-error";
 import { runLibrarySummaries } from "@/workflows/library-summaries";
@@ -21,6 +22,18 @@ export async function startSummaryJob({ manual }: { manual: boolean }): Promise<
     await setSummaryJobState({ status: previous.status === "running" ? "idle" : previous.status, notice: previous.notice })
       .catch(() => undefined);
     throw error;
+  }
+}
+
+/**
+ * For route handlers: starts the job after the response is sent. Never throws, so a
+ * delete or upload can't fail because of it (outside a request, e.g. in tests, it is skipped).
+ */
+export function scheduleSummaryJob() {
+  try {
+    after(triggerSummaryJob);
+  } catch (error) {
+    reportError(error, { area: "library-summaries", step: "schedule" });
   }
 }
 
