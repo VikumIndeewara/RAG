@@ -38,6 +38,7 @@ export async function GET() {
         pageCount: documents.pageCount,
         extractionMethod: documents.extractionMethod,
         createdAt: documents.createdAt,
+        summary: documents.summary,
         sectionCount: sql<number>`(select count(*)::int from chunks c where c.document_id = ${documents.id})`,
         openingText: sql<string | null>`(
           select left(c.text, 600) from chunks c
@@ -53,11 +54,12 @@ export async function GET() {
 
     return Response.json(
       {
-        documents: rows.map(({ openingText, extractionMethod, sectionCount, ...row }) => ({
+        documents: rows.map(({ openingText, extractionMethod, sectionCount, summary, ...row }) => ({
           ...row,
           sectionCount: Number(sectionCount) || 0,
           extractionMethod: isExtractionMethod(extractionMethod) ? extractionMethod : null,
-          description: describe(openingText),
+          // The AI summary once the background job has written it; the opening text until then.
+          description: summary ?? describe(openingText),
         })),
       },
       { headers: { "Cache-Control": "private, no-store" } },

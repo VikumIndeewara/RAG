@@ -6,7 +6,9 @@ import { conversationMessages, conversations } from "@/app/db/schemas/conversati
 import { chatAttachments } from "@/app/db/schemas/chat-attachment-schema";
 import { auth } from "@/lib/auth/auth";
 import { DEFAULT_RELEVANCE_THRESHOLD, searchRelevantChunks } from "@/lib/retrieval/search";
-import { answerFromRetrievedChunks } from "@/lib/ai/answer";
+import { answerFromRetrievedChunks, answerOverview } from "@/lib/ai/answer";
+import { detectOverviewIntent } from "@/lib/library/overview-intent";
+import { buildOverviewContext } from "@/lib/library/overview";
 import { resolveModel } from "@/lib/ai/models";
 import { getShortTermConversationMemory } from "@/lib/chat/conversation-memory";
 import { toStandaloneQuestion } from "@/lib/chat/standalone-question";
@@ -121,6 +123,33 @@ export async function POST(request: Request) {
 
   let stage: "retrieval" | "answer generation" = "retrieval";
   try {
+    // "Summarize my resources", "Find key insights", "summarize STA 3033": answered from the
+    // stored library summaries, since the top matching passages would cover only a few PDFs.
+    // Not when the conversation has attachments: then the user is asking about those files.
+    const overviewIntent = savedConversationAttachments.length ? null : detectOverviewIntent(query);
+    const overview = overviewIntent ? await buildOverviewContext(overviewIntent, session.user.id) : null;
+    if (overview) {
+      stage = "answer generation";
+      const overviewAnswer = await answerOverview({
+        query,
+        scope: overview.title,
+        context: overview.context,
+        conversationSummary: conversationMemory.summary,
+        conversationHistory: conversationMemory.messages,
+        requestedModel: model,
+      });
+      await saveAnswer(overviewAnswer.answer, overviewAnswer.model);
+      return Response.json({
+        conversationId,
+        results: [],
+        answer: overviewAnswer.answer,
+        citations: [],
+        model: overviewAnswer.model,
+        relevanceThreshold: DEFAULT_RELEVANCE_THRESHOLD,
+        noRelevantMaterial: false,
+      });
+    }
+
     const standaloneQuestion = await toStandaloneQuestion({
       question: query,
       summary: conversationMemory.summary,

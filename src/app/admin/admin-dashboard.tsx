@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BrandLogo } from "@/components/brand-logo";
 import { ExtractionSettings } from "./extraction-settings";
+import { LibrarySummaries } from "./library-summaries";
 import { DeleteButton, RecordsDialog } from "./admin-records";
 
 type Metrics = {
@@ -232,6 +233,7 @@ export function AdminDashboard() {
       {storage && <StorageMeter storage={storage} />}
       {updatedAt && <p className="admin-updated">Updated {new Date(updatedAt).toLocaleString()}</p>}
       <ExtractionSettings />
+      <LibrarySummaries />
       <section className="admin-import-section" aria-labelledby="bulk-import-title">
         <div><p className="admin-eyebrow">BACKGROUND INDEXING</p><h2 id="bulk-import-title">Import PDFs from Google Drive</h2>
           <p className="admin-description">Paste a shared folder link. PDFs in it and its subfolders (up to 5 levels deep, at most 500 PDFs per import) are indexed for all users in the background, three at a time.</p></div>

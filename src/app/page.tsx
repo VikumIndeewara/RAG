@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { authClient } from "@/lib/auth/auth-client";
 import { MarkdownContent } from "@/components/markdown-content";
-import { SourceLink, SourcePreviewPanel, type PreviewSource } from "@/components/source-preview-panel";
+import { SourceLink, SourcePreviewPanel, openPdfInNewTabOnTouch, type PreviewSource } from "@/components/source-preview-panel";
 import { ExtractionNote } from "@/components/extraction-badge";
 import { EXTRACTION_METHOD_INFO, isExtractionSummary, type ExtractionMethod, type ExtractionSummary } from "@/lib/processor/extraction-methods";
 import { ThemeToggle, useTheme } from "@/components/theme-provider";
@@ -634,7 +634,7 @@ export default function Home() {
                   <div className="message-author">SOR Study Assistant · {message.model || "Answer"}</div>
                   <MarkdownContent text={message.text} className="assistant-markdown" citationIds={message.citations?.map(({ citationId }) => citationId)} onCitationClick={(citationId) => {
                     const source = message.citations?.find((citation) => citation.citationId === citationId);
-                    if (source) setPreviewSource(source);
+                    if (source && !openPdfInNewTabOnTouch(source)) setPreviewSource(source);
                   }} />
                   <ExtractionNote summary={message.extraction} />
                   {!!message.results?.length && <details className="sources-disclosure">

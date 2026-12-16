@@ -9,6 +9,7 @@ import { describeWalkLimits, walkDriveFolder, type FoundPdf } from "@/lib/bulkUp
 import { processorFetch } from "@/lib/processor/client";
 import { runPdfProcessor } from "@/lib/processor/extraction";
 import type { ExtractionMethod } from "@/lib/processor/extraction-methods";
+import { triggerSummaryJob } from "@/lib/library/start-summary-job";
 
 const MAX_PARALLEL_PDFS = 3;
 const MAX_ATTEMPTS = 3;
@@ -149,6 +150,10 @@ async function processOneDrivePdf(fileRowId: string) {
     return { ok: true as const };
   }
 
+  // The document row this file is indexed into: its own earlier import, or a failed copy
+  // of the same PDF from another Drive file (adopted so the library keeps one copy).
+  let target: { id: string; adopted: boolean } | undefined = existingImport ? { id: existingImport.id, adopted: false } : undefined;
+  let contentHash: string | undefined;
   // Kept across attempts so a rate-limited embedding retry does not download and extract again.
   let sourceData: Buffer | undefined;
   let extracted: Awaited<ReturnType<typeof extractPdf>> | undefined;
@@ -157,17 +162,33 @@ async function processOneDrivePdf(fileRowId: string) {
       .where(eq(bulkImportFiles.id, fileRowId));
     try {
       sourceData ??= await downloadDrivePdf(file.driveFileId);
+      contentHash ??= createHash("sha256").update(sourceData).digest("hex");
+      if (!target) {
+        // The same PDF can sit in several Drive folders; the library keeps one copy.
+        const [sameContent] = await db.select({ id: documents.id, status: documents.status }).from(documents)
+          .where(and(isNull(documents.userId), eq(documents.contentHash, contentHash))).limit(1);
+        if (sameContent?.status === "indexed") {
+          await skipAsDuplicate(fileRowId, sameContent.id);
+          return { ok: true as const };
+        }
+        if (sameContent?.status === "processing") throw sameContentInProgress();
+        if (sameContent) target = { id: sameContent.id, adopted: true };
+      }
       extracted ??= await extractPdf(sourceData, file.filename);
       const embeddings = await generateEmbeddings(extracted.chunks.map((chunk) => chunk.content));
       if (embeddings.length !== extracted.chunks.length) throw new Error("Embedding provider returned an unexpected number of vectors.");
 
-      const contentHash = createHash("sha256").update(sourceData).digest("hex");
-      const documentId = existingImport?.id ?? file.documentId ?? randomUUID();
+      const documentId = target?.id ?? file.documentId ?? randomUUID();
 
       await db.delete(chunks).where(eq(chunks.documentId, documentId));
-      if (existingImport) {
+      if (target) {
         await db.update(documents).set({
           status: "processing", sourceData, contentHash, pageCount: extracted.pageCount, extractionMethod: extracted.method,
+          // An adopted copy now belongs to this Drive file.
+          ...(target.adopted ? {
+            driveFileId: file.driveFileId, sourceUrl: `https://drive.google.com/file/d/${file.driveFileId}/view`,
+            title: file.filename.replace(/\.pdf$/i, ""), originalFilename: file.filename,
+          } : {}),
         })
           .where(eq(documents.id, documentId));
       } else {
@@ -201,6 +222,20 @@ async function processOneDrivePdf(fileRowId: string) {
         .catch((error) => console.error("Could not clear the Drive import quota notice:", error));
       return { ok: true as const };
     } catch (error) {
+      // Another file with the same bytes was saved first (e.g. both in this batch).
+      if (contentHash && isSharedDuplicateConflict(error)) {
+        const [winner] = await db.select({ id: documents.id, status: documents.status }).from(documents)
+          .where(and(isNull(documents.userId), eq(documents.contentHash, contentHash))).limit(1);
+        if (winner?.status === "indexed") {
+          await skipAsDuplicate(fileRowId, winner.id);
+          return { ok: true as const };
+        }
+        if (attempt < MAX_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS * attempt * 5));
+          continue;
+        }
+        return { ok: false as const, error: sameContentInProgress().message };
+      }
       const dailyQuota = error instanceof EmbeddingQuotaError && error.quota === "day";
       const retryable = !dailyQuota && isTransientFailure(error);
       if (dailyQuota && await pauseForDailyQuota(file.batchId, fileRowId)) return { ok: true as const };
@@ -221,6 +256,27 @@ async function processOneDrivePdf(fileRowId: string) {
     }
   }
   return { ok: false as const, error: "PDF indexing failed after retries." };
+}
+
+async function skipAsDuplicate(fileRowId: string, documentId: string) {
+  await db.update(bulkImportFiles).set({ status: "skipped", documentId, error: null, updatedAt: new Date() })
+    .where(eq(bulkImportFiles.id, fileRowId));
+}
+
+/** Retried like a server error; reported as the file's error if it persists. */
+function sameContentInProgress() {
+  return Object.assign(new Error("The same PDF is being indexed from another Drive file. Retry this file once that one finishes."), { status: 503 });
+}
+
+/** A unique-index conflict on the content of a shared document. */
+function isSharedDuplicateConflict(error: unknown) {
+  for (let current: unknown = error; typeof current === "object" && current !== null; current = (current as { cause?: unknown }).cause) {
+    const record = current as { code?: unknown; constraint?: unknown; message?: unknown };
+    if (record.code === "23505") {
+      return String(record.constraint ?? record.message ?? "").includes("documents_shared_content_hash_unique");
+    }
+  }
+  return false;
 }
 
 /**
@@ -350,6 +406,8 @@ async function finishBatch(batchId: string) {
   if (!batch) return;
   const status = batch.failedFiles > 0 ? (batch.indexedFiles > 0 ? "completed_with_errors" : "failed") : "completed";
   await db.update(bulkImportBatches).set({ status, active: false, updatedAt: new Date() }).where(eq(bulkImportBatches.id, batchId));
+  // Summarise the newly indexed PDFs and refresh the course roll-ups.
+  await triggerSummaryJob();
 }
 
 async function failBatch(batchId: string) {

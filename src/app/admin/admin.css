@@ -53,3 +53,6 @@ body.dark-mode .admin-import-failures li{border-color:#2c2c2c}body.dark-mode .ad
 .admin-import-quota{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 10px;padding:10px 12px;border:1px solid #f0c4c0;border-radius:8px;background:#fff8f7}.admin-import-quota p{margin:0;color:#7a2a20;font-size:12px;line-height:1.5}.admin-import-quota .admin-retry-button{flex-shrink:0;margin-top:0}
 body.dark-mode .admin-import-quota{border-color:#5c2a24;background:#241816}body.dark-mode .admin-import-quota p{color:#f1b8af}body.dark-mode .admin-import-status.status-rate-limited{background:#361c18;color:#f19a8f!important}
 @media(max-width:520px){.admin-import-quota{align-items:stretch;flex-direction:column}}
+
+/* Library summaries: notice shown when the job pauses on a quota limit */
+.admin-summary-paused{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 14px;padding:13px 15px;border:1px solid #f0d9a8;border-radius:10px;background:#fff8e8;color:#6b4610;font-size:13px;line-height:1.5}.admin-summary-paused p{flex:1 1 320px;margin:0}body.dark-mode .admin-summary-paused{border-color:#5a4524;background:#2a2217;color:#f2d29e}

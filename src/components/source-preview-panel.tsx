@@ -15,12 +15,30 @@ export type PreviewSource = {
   extractionMethod?: ExtractionMethod | null;
 };
 
+function isStoredPdf(source: PreviewSource) {
+  return source.hasSourceFile && (!getSafeWebUrl(source.sourceUrl) || isGoogleDriveFileUrl(source.sourceUrl));
+}
+
+/**
+ * Phones and tablets can't show a PDF inside the preview panel: iOS draws only
+ * the first page as a flat image and Android has no embedded viewer. On touch
+ * devices a stored PDF opens in a new tab instead, in the device's own viewer.
+ * Call from a click handler (so it isn't blocked as a pop-up). Returns true when
+ * it opened the PDF, false when the caller should show the preview panel.
+ */
+export function openPdfInNewTabOnTouch(source: PreviewSource): boolean {
+  if (!isStoredPdf(source) || !window.matchMedia("(pointer: coarse)").matches) return false;
+  const pageFragment = source.pageStart ? `#page=${source.pageStart}` : "";
+  window.open(`/api/documents/${encodeURIComponent(source.documentId)}/file${pageFragment}`, "_blank", "noopener");
+  return true;
+}
+
 export function SourceLink({ source, onOpen }: { source: PreviewSource; onOpen: (source: PreviewSource) => void }) {
   const pageLabel = source.pageStart
     ? `Page ${source.pageStart}${source.pageEnd && source.pageEnd !== source.pageStart ? `-${source.pageEnd}` : ""}`
     : null;
 
-  return <button className="source-open-link" type="button" onClick={() => onOpen(source)}>
+  return <button className="source-open-link" type="button" onClick={() => { if (!openPdfInNewTabOnTouch(source)) onOpen(source); }}>
     <span className="source-open-title">{source.title}</span>
     <span className="source-open-meta">{source.filename}{pageLabel ? ` · ${pageLabel}` : ""} <ExtractionBadge method={source.extractionMethod} /></span>
     <span className="source-open-action">Preview source ↗</span>

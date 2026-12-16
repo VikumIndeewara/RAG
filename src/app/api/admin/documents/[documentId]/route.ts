@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { scheduleSummaryJob } from "@/lib/library/start-summary-job";
 import { db } from "@/app/db/db";
 import { documents } from "@/app/db/schemas/document-schema";
 import { adminRequiredResponse, isAdminRequest } from "@/lib/auth/admin-request";
@@ -16,6 +17,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   try {
     const deleted = await db.delete(documents).where(eq(documents.id, documentId)).returning({ id: documents.id });
     if (!deleted.length) return Response.json({ error: "Document not found." }, { status: 404 });
+    // Refresh the course roll-up that included this document.
+    scheduleSummaryJob();
     return Response.json({ ok: true });
   } catch (error) {
     reportError(error, { area: "admin", step: "delete-document" });

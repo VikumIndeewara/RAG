@@ -9,6 +9,7 @@ import { resolveExtractionTarget, runPdfProcessor, type PdfProcessorRun } from "
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 import { reportError } from "@/lib/observability/report-error";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
+import { scheduleSummaryJob } from "@/lib/library/start-summary-job";
 
 /** Which PDF processor the next upload will use (Docling only when it's preferred and online). */
 export async function GET() {
@@ -111,7 +112,10 @@ export async function POST(request: Request) {
     });
   }
 
+  let documentSaved = false;
   try {
+    // "processing" until every chunk is saved, so search and the summary job never see a
+    // partly saved document.
     await db.insert(documents).values({
       id: documentId,
       userId: session.user.id,
@@ -121,17 +125,24 @@ export async function POST(request: Request) {
       contentHash,
       pageCount: documentPageCount,
       extractionMethod,
+      status: "processing",
     });
+    documentSaved = true;
     for (let start = 0; start < rows.length; start += 50) {
       await db.insert(chunks).values(rows.slice(start, start + 50));
     }
+    await db.update(documents).set({ status: "indexed" }).where(eq(documents.id, documentId));
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
       return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
     }
+    // Remove the half-saved document (its chunks cascade) so the same PDF can be uploaded again.
+    if (documentSaved) await db.delete(documents).where(eq(documents.id, documentId)).catch(() => undefined);
     reportError(error, { area: "upload", step: "save" });
     return Response.json({ error: "The document was processed but could not be saved. Please try again." }, { status: 500 });
   }
 
+  // Summarise the new document in the background (for overviews and the file list).
+  scheduleSummaryJob();
   return Response.json({ filename: file.name, chunkCount: rows.length, extractionMethod, fallbackReason });
 }

@@ -5,8 +5,35 @@ import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import type { MouseEvent } from "react";
+import type { Nodes, Parents, Root } from "mdast";
 
-const markdownPlugins = [remarkGfm, remarkMath];
+// One or more <br> tags and nothing else, e.g. "<br>" or "<br><br>" on a line of its own.
+const BR_TAGS = /^(?:\s*<br\s*\/?>)+\s*$/i;
+
+/**
+ * Turns a model's `<br>` tags (common inside table cells, where Markdown has
+ * no line breaks) into real line breaks. All other raw HTML is still shown as
+ * text, so answers and source passages can't inject markup.
+ */
+function remarkBreakTags() {
+  const visit = (node: Nodes) => {
+    if (!("children" in node)) return;
+    const parent = node as Parents;
+    parent.children = parent.children.flatMap((child): typeof parent.children => {
+      if (child.type === "html" && BR_TAGS.test(child.value)) {
+        // Inline (inside a paragraph or table cell): one line break per tag. On lines of their own: dropped.
+        const inline = parent.type !== "root" && parent.type !== "blockquote" && parent.type !== "listItem";
+        const count = inline ? child.value.match(/<br/gi)?.length ?? 1 : 0;
+        return Array.from({ length: count }, () => ({ type: "break" })) as typeof parent.children;
+      }
+      visit(child);
+      return [child];
+    });
+  };
+  return (tree: Root) => visit(tree);
+}
+
+const markdownPlugins = [remarkGfm, remarkMath, remarkBreakTags];
 const markdownRenderPlugins = [rehypeKatex];
 const markdownCodePattern = /(```[\s\S]*?```|~~~[\s\S]*?~~~|`+[^`\n]*?`+)/g;
 
