@@ -2,10 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { authClient } from "@/lib/auth/auth-client";
 import { ThemeToggle } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
+import { setTourCachedComplete } from "@/lib/onboarding/chat-tour";
 
 async function signOutAndRefresh() {
   await authClient.signOut();
@@ -102,6 +104,32 @@ function DeleteAccount() {
   </>;
 }
 
+/** Resets the guided tour and goes back to the chat page, where it starts again. */
+function ReplayTour({ userId }: { userId: string }) {
+  const router = useRouter();
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function replay() {
+    setResetting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/onboarding/tour", { method: "DELETE" });
+      if (!response.ok) throw new Error();
+      setTourCachedComplete(userId, false);
+      router.push("/");
+    } catch {
+      setResetting(false);
+      setError("Couldn't restart the tour. Please try again.");
+    }
+  }
+
+  return <>
+    <button className="profile-signout" type="button" onClick={() => void replay()} disabled={resetting}>{resetting ? "Starting tour…" : "Replay the guided tour"}</button>
+    {error && <p className="auth-error" role="alert">{error}</p>}
+  </>;
+}
+
 export default function ProfilePage() {
   const { data: session, isPending } = authClient.useSession();
   const user = session?.user;
@@ -123,6 +151,7 @@ export default function ProfilePage() {
             <h1 id="profile-heading">{user.name || "Your profile"}</h1>
             <p className="card-description">Your SOR Study Assistant account details.</p>
             <div className="profile-details"><span className="profile-label">EMAIL ADDRESS</span><span className="profile-email">{user.email}</span></div>
+            <ReplayTour userId={user.id} />
             <button className="profile-signout" type="button" onClick={() => void signOutAndRefresh()}>Sign out</button>
             <DeleteAccount />
           </div>

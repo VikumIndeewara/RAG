@@ -566,6 +566,11 @@ html[data-theme="dark"] .chat-app .new-chat-button:hover,
 html[data-theme="dark"] .chat-app .theme-toggle:hover,
 html[data-theme="dark"] .chat-app .source-panel-close:hover,
 html[data-theme="dark"] .chat-app .source-download-button:hover { border-color: #9a6417; background: #30271b; color: #f2d29e; }
+/* Header buttons: without this, the light-theme hover (near-white background) kept the
+   near-white dark-mode text, so "Search resources" vanished on hover or after a tap. */
+html[data-theme="dark"] .chat-app .resource-search:hover,
+html[data-theme="dark"] .chat-app .icon-button:hover,
+html[data-theme="dark"] .chat-app .account-more:hover { border-color: #444; background: #2a2a2a; color: #fff; }
 html[data-theme="dark"] .chat-app .nav-item,
 html[data-theme="dark"] .chat-app .conversation-item { color: #d0d0d0; }
 html[data-theme="dark"] .chat-app .nav-item.current,
