@@ -9,6 +9,7 @@ import { describeWalkLimits, walkDriveFolder, type FoundPdf } from "@/lib/bulkUp
 import { processorFetch } from "@/lib/processor/client";
 import { runPdfProcessor } from "@/lib/processor/extraction";
 import type { ExtractionMethod } from "@/lib/processor/extraction-methods";
+import { triggerSummaryJob } from "@/lib/library/start-summary-job";
 
 const MAX_PARALLEL_PDFS = 3;
 const MAX_ATTEMPTS = 3;
@@ -157,11 +158,21 @@ async function processOneDrivePdf(fileRowId: string) {
       .where(eq(bulkImportFiles.id, fileRowId));
     try {
       sourceData ??= await downloadDrivePdf(file.driveFileId);
+      const contentHash = createHash("sha256").update(sourceData).digest("hex");
+      if (!existingImport) {
+        // The same PDF can sit in several Drive folders; the library keeps one copy.
+        const [sameContent] = await db.select({ id: documents.id }).from(documents)
+          .where(and(isNull(documents.userId), eq(documents.contentHash, contentHash))).limit(1);
+        if (sameContent) {
+          await db.update(bulkImportFiles).set({ status: "skipped", documentId: sameContent.id, error: null, updatedAt: new Date() })
+            .where(eq(bulkImportFiles.id, fileRowId));
+          return { ok: true as const };
+        }
+      }
       extracted ??= await extractPdf(sourceData, file.filename);
       const embeddings = await generateEmbeddings(extracted.chunks.map((chunk) => chunk.content));
       if (embeddings.length !== extracted.chunks.length) throw new Error("Embedding provider returned an unexpected number of vectors.");
 
-      const contentHash = createHash("sha256").update(sourceData).digest("hex");
       const documentId = existingImport?.id ?? file.documentId ?? randomUUID();
 
       await db.delete(chunks).where(eq(chunks.documentId, documentId));
@@ -350,6 +361,8 @@ async function finishBatch(batchId: string) {
   if (!batch) return;
   const status = batch.failedFiles > 0 ? (batch.indexedFiles > 0 ? "completed_with_errors" : "failed") : "completed";
   await db.update(bulkImportBatches).set({ status, active: false, updatedAt: new Date() }).where(eq(bulkImportBatches.id, batchId));
+  // Summarise the newly indexed PDFs and refresh the course roll-ups.
+  await triggerSummaryJob();
 }
 
 async function failBatch(batchId: string) {

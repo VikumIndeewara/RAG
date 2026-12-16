@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
+import { after } from "next/server";
 import { auth } from "@/lib/auth/auth";
 import { db } from "@/app/db/db";
 import { chunks } from "@/app/db/schemas/chunk-schema";
@@ -9,6 +10,7 @@ import { resolveExtractionTarget, runPdfProcessor, type PdfProcessorRun } from "
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 import { reportError } from "@/lib/observability/report-error";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
+import { triggerSummaryJob } from "@/lib/library/start-summary-job";
 
 /** Which PDF processor the next upload will use (Docling only when it's preferred and online). */
 export async function GET() {
@@ -133,5 +135,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "The document was processed but could not be saved. Please try again." }, { status: 500 });
   }
 
+  // Summarise the new document in the background (for overviews and the file list).
+  after(triggerSummaryJob);
   return Response.json({ filename: file.name, chunkCount: rows.length, extractionMethod, fallbackReason });
 }
