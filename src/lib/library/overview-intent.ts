@@ -16,7 +16,9 @@ const NEUTRAL_WORDS = new Set([
   "give", "me", "an", "a", "the", "of", "all", "my", "our", "whole", "entire", "full", "complete", "please",
   "can", "could", "would", "you", "i", "want", "need", "find", "what", "are", "is", "show", "provide", "write",
   "make", "get", "quick", "brief", "short", "general", "high", "level", "from", "in", "for", "across", "about",
-  "and", "with", "key", "main", "important", "points", "list", "covered", "cover", "covers", "this", "that", "these",
+  // Not "this", "that" or "it": "Summarize this" refers to the conversation, so normal search
+  // (with the follow-up rewritten from conversation memory) answers it.
+  "and", "with", "key", "main", "important", "points", "list", "covered", "cover", "covers",
   "resources", "resource", "notes", "library", "documents", "document", "docs", "files", "materials", "material",
   "pdfs", "courses", "course", "content", "everything", "data", "uploads", "lectures", "lecture", "subjects", "modules",
 ]);

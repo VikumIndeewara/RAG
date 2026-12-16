@@ -7,7 +7,8 @@ import remarkMath from "remark-math";
 import type { MouseEvent } from "react";
 import type { Nodes, Parents, Root } from "mdast";
 
-const BR_TAG = /^<br\s*\/?>$/i;
+// One or more <br> tags and nothing else, e.g. "<br>" or "<br><br>" on a line of its own.
+const BR_TAGS = /^(?:\s*<br\s*\/?>)+\s*$/i;
 
 /**
  * Turns a model's `<br>` tags (common inside table cells, where Markdown has
@@ -19,10 +20,11 @@ function remarkBreakTags() {
     if (!("children" in node)) return;
     const parent = node as Parents;
     parent.children = parent.children.flatMap((child): typeof parent.children => {
-      if (child.type === "html" && BR_TAG.test(child.value.trim())) {
-        // Inline (inside a paragraph or table cell): a line break. On a line of its own: dropped.
+      if (child.type === "html" && BR_TAGS.test(child.value)) {
+        // Inline (inside a paragraph or table cell): one line break per tag. On lines of their own: dropped.
         const inline = parent.type !== "root" && parent.type !== "blockquote" && parent.type !== "listItem";
-        return inline ? [{ type: "break" }] as typeof parent.children : [];
+        const count = inline ? child.value.match(/<br/gi)?.length ?? 1 : 0;
+        return Array.from({ length: count }, () => ({ type: "break" })) as typeof parent.children;
       }
       visit(child);
       return [child];

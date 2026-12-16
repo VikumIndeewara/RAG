@@ -46,6 +46,13 @@ describe("groupDocument", () => {
     assert.equal(grouping.courseCode, "MAT 316");
   });
 
+  it("ignores exam, year and week folders below a course folder", () => {
+    const grouping = groupDocument({ folderSegments: ["SOR Academics", "3000L", "STA 3033", "Exam 2025"], filename: "paper.pdf" });
+    assert.equal(grouping.courseCode, "STA 3033");
+    assert.equal(grouping.key, "STA 3033");
+    assert.equal(groupDocument({ folderSegments: ["1000L", "Week 1234"], filename: "EXAM 2025 paper.pdf" }).courseCode, null);
+  });
+
   it("groups uncategorized files under Other", () => {
     assert.deepEqual(groupDocument({ folderSegments: [], filename: "notes.pdf" }),
       { courseCode: null, level: null, semester: null, label: "Other", key: "unknown|other" });

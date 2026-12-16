@@ -15,7 +15,7 @@ import { courseSummaries } from "@/app/db/schemas/library-schema";
 
 const JOB_KEY = "library_summary_job";
 // A run that hasn't reported progress for this long is assumed dead and can be replaced.
-const STALE_RUNNING_MINUTES = 30;
+export const STALE_RUNNING_MINUTES = 30;
 
 export type SummaryJobStatus = "idle" | "running" | "paused";
 export type SummaryJobState = { status: SummaryJobStatus; notice: string | null; runId: string | null; updatedAt: string | null };
@@ -66,6 +66,20 @@ export async function setSummaryJobState(state: { status: SummaryJobStatus; noti
       target: appSettings.key,
       set: { value: { status: state.status, notice: state.notice ?? null, runId: state.runId ?? null }, updatedAt: new Date() },
     });
+}
+
+/**
+ * Sets the running job idle in one statement that also checks no indexed document is
+ * waiting, so an upload that arrives at the last moment isn't left unsummarised.
+ * Returns false when there is more work.
+ */
+export async function finishSummaryJobIfNoPendingWork(): Promise<boolean> {
+  const finished = await db.update(appSettings)
+    .set({ value: { status: "idle", notice: null, runId: null }, updatedAt: new Date() })
+    .where(and(eq(appSettings.key, JOB_KEY), sql`not exists (
+      select 1 from ${documents} where ${documents.status} = 'indexed' and ${documents.summaryStatus} is null)`))
+    .returning({ key: appSettings.key });
+  return finished.length > 0;
 }
 
 /** Records progress so a long run isn't mistaken for a dead one. */

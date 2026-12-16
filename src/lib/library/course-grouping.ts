@@ -25,6 +25,19 @@ const FOLDER_COURSE_CODE = /\b([A-Za-z]{2,4})[\s_-]*(\d{3,4})\b/;
 // as "Week 1234" or "Note2" aren't mistaken for course codes.
 const FILENAME_COURSE_CODE = /(?:^|[^A-Za-z])([A-Z]{2,4})[\s_-]*(\d{3,4})(?!\d)/;
 const LEVEL = /\b([1-4])000\s*L\b/i;
+// Words that look like a course prefix in "Exam 2025", "Week 1234" or "Set 201" but aren't.
+const NOT_COURSE_PREFIXES = new Set([
+  "exam", "exams", "year", "yr", "week", "wk", "test", "quiz", "term", "unit", "part", "set", "sets", "note",
+  "notes", "lab", "labs", "page", "sem", "batch", "paper", "past", "mid", "end", "final", "tut", "ch", "chap",
+]);
+
+/** The first real course code in a text, e.g. "STA 3033", ignoring "Exam 2025" and the like. */
+function findCourseCode(text: string, pattern: RegExp): string | null {
+  for (const match of text.matchAll(new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`))) {
+    if (!NOT_COURSE_PREFIXES.has(match[1].toLowerCase())) return normalizeCode(match[1], match[2]);
+  }
+  return null;
+}
 const SEMESTER = /\b(1st|first|2nd|second)\s*sem(?:ester)?\b/i;
 
 function normalizeCode(prefix: string, digits: string) {
@@ -34,8 +47,7 @@ function normalizeCode(prefix: string, digits: string) {
 /** A course code from free text (e.g. the summary model's answer), or null. */
 export function normalizeCourseCode(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const match = FOLDER_COURSE_CODE.exec(value.trim());
-  return match ? normalizeCode(match[1], match[2]) : null;
+  return findCourseCode(value.trim(), FOLDER_COURSE_CODE);
 }
 
 function levelFromCode(code: string) {
@@ -63,8 +75,8 @@ export function groupDocument({
   let subject: string | null = null;
 
   for (const segment of segments) {
-    const code = FOLDER_COURSE_CODE.exec(segment);
-    if (code) courseCode = normalizeCode(code[1], code[2]);
+    const code = findCourseCode(segment, FOLDER_COURSE_CODE);
+    if (code) courseCode = code;
     const levelMatch = LEVEL.exec(segment);
     if (levelMatch) level = `${levelMatch[1]}000L`;
     const semesterMatch = SEMESTER.exec(segment);
@@ -73,8 +85,7 @@ export function groupDocument({
   }
 
   if (!courseCode) {
-    const fromName = FILENAME_COURSE_CODE.exec(filename.replace(/\.pdf$/i, ""));
-    courseCode = fromName ? normalizeCode(fromName[1], fromName[2]) : normalizeCourseCode(contentCourseCode);
+    courseCode = findCourseCode(filename.replace(/\.pdf$/i, ""), FILENAME_COURSE_CODE) ?? normalizeCourseCode(contentCourseCode);
   }
   level ??= courseCode ? levelFromCode(courseCode) : null;
 

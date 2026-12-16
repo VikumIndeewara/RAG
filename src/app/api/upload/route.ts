@@ -112,7 +112,10 @@ export async function POST(request: Request) {
     });
   }
 
+  let documentSaved = false;
   try {
+    // "processing" until every chunk is saved, so search and the summary job never see a
+    // partly saved document.
     await db.insert(documents).values({
       id: documentId,
       userId: session.user.id,
@@ -122,14 +125,19 @@ export async function POST(request: Request) {
       contentHash,
       pageCount: documentPageCount,
       extractionMethod,
+      status: "processing",
     });
+    documentSaved = true;
     for (let start = 0; start < rows.length; start += 50) {
       await db.insert(chunks).values(rows.slice(start, start + 50));
     }
+    await db.update(documents).set({ status: "indexed" }).where(eq(documents.id, documentId));
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
       return Response.json({ error: "This PDF has already been uploaded to your workspace." }, { status: 409 });
     }
+    // Remove the half-saved document (its chunks cascade) so the same PDF can be uploaded again.
+    if (documentSaved) await db.delete(documents).where(eq(documents.id, documentId)).catch(() => undefined);
     reportError(error, { area: "upload", step: "save" });
     return Response.json({ error: "The document was processed but could not be saved. Please try again." }, { status: 500 });
   }

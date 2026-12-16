@@ -2,11 +2,14 @@ import { adminRequiredResponse, isAdminRequest } from "@/lib/auth/admin-request"
 import { reportError } from "@/lib/observability/report-error";
 import { startSummaryJob } from "@/lib/library/start-summary-job";
 import { SUMMARY_MODEL } from "@/lib/library/summarize";
-import { getSummaryJobState, getSummaryProgress, requeueFailedSummaries } from "@/lib/library/summary-job";
+import { getSummaryJobState, getSummaryProgress, requeueFailedSummaries, STALE_RUNNING_MINUTES } from "@/lib/library/summary-job";
 
 async function snapshot() {
   const [job, progress] = await Promise.all([getSummaryJobState(), getSummaryProgress()]);
-  return { job, progress, model: SUMMARY_MODEL };
+  // A run that stopped reporting can be restarted (the same threshold the job claim uses).
+  const stalled = job.status === "running" && job.updatedAt !== null
+    && Date.now() - new Date(job.updatedAt).getTime() > STALE_RUNNING_MINUTES * 60_000;
+  return { job: { ...job, stalled }, progress, model: SUMMARY_MODEL };
 }
 
 /** Status of the library summary job and how many documents and courses are summarised. */

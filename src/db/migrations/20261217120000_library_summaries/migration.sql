@@ -35,6 +35,33 @@ VALUES ('library_summary_job', '{"status":"idle","notice":null}'::jsonb)
 ON CONFLICT ("key") DO NOTHING;
 
 -- Shared (library) documents are unique by content; user_id NULL never collides in the
--- (user_id, content_hash) index, so duplicates were possible before this.
+-- (user_id, content_hash) index, so duplicates were possible before this. Merge existing
+-- duplicates first: keep one copy per file (indexed first, then the oldest), point the
+-- Drive import records at it, then delete the extra copies (their chunks cascade).
+WITH ranked AS (
+  SELECT "id", first_value("id") OVER (
+    PARTITION BY "content_hash"
+    ORDER BY ("status" = 'indexed') DESC, "created_at", "id"
+  ) AS "keep_id"
+  FROM "documents"
+  WHERE "user_id" IS NULL AND "content_hash" IS NOT NULL
+)
+UPDATE "bulk_import_files" AS f
+SET "document_id" = ranked."keep_id"
+FROM ranked
+WHERE f."document_id" = ranked."id" AND ranked."id" <> ranked."keep_id";
+
+WITH ranked AS (
+  SELECT "id", first_value("id") OVER (
+    PARTITION BY "content_hash"
+    ORDER BY ("status" = 'indexed') DESC, "created_at", "id"
+  ) AS "keep_id"
+  FROM "documents"
+  WHERE "user_id" IS NULL AND "content_hash" IS NOT NULL
+)
+DELETE FROM "documents" AS d
+USING ranked
+WHERE d."id" = ranked."id" AND ranked."id" <> ranked."keep_id";
+
 CREATE UNIQUE INDEX IF NOT EXISTS "documents_shared_content_hash_unique"
   ON "documents" ("content_hash") WHERE "user_id" IS NULL;

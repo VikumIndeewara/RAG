@@ -7,7 +7,7 @@ import { documents } from "@/app/db/schemas/document-schema";
 import { courseSummaries } from "@/app/db/schemas/library-schema";
 import { groupDocument } from "@/lib/library/course-grouping";
 import { documentTextForSummary, summarizeCourse, summarizeDocument, SummaryQuotaError } from "@/lib/library/summarize";
-import { setSummaryJobState, touchSummaryJob } from "@/lib/library/summary-job";
+import { finishSummaryJobIfNoPendingWork, setSummaryJobState, touchSummaryJob } from "@/lib/library/summary-job";
 
 // The free tier allows roughly 15 requests a minute; one request every 5 s stays under it.
 const REQUEST_SPACING_MS = 5_000;
@@ -17,7 +17,8 @@ const quotaNotice = (error: SummaryQuotaError) => error.quota === "day"
   ? "Summaries paused: the summary model's free daily quota is used up. Retry after it resets (midnight Pacific time); the job continues where it stopped."
   : "Summaries paused: the summary model's per-minute rate limit kept being hit. Wait a few minutes, then retry; the job continues where it stopped.";
 
-type StepResult = { ok: true } | { ok: false; quotaNotice: string };
+// ok: false pauses the job and shows the notice on the admin dashboard with a Retry button.
+type StepResult = { ok: true } | { ok: false; notice: string; quota: boolean };
 
 /**
  * Summarises every indexed document that has no summary yet, then rebuilds the course
@@ -27,20 +28,32 @@ type StepResult = { ok: true } | { ok: false; quotaNotice: string };
 export async function runLibrarySummaries() {
   "use workflow";
   try {
+    // Uploads that arrive while this run is busy can't start a second run, so keep going
+    // until nothing is left; the job only becomes idle when no document is waiting.
     while (true) {
-      const ids = await nextDocumentsToSummarize(DOCUMENTS_PER_STEP_BATCH);
-      if (!ids.length) break;
-      for (const id of ids) {
-        const result = await summarizeDocumentStep(id);
-        if (!result.ok) return await pauseJob(result.quotaNotice);
+      while (true) {
+        const ids = await nextDocumentsToSummarize(DOCUMENTS_PER_STEP_BATCH);
+        if (!ids.length) break;
+        for (const id of ids) {
+          const result = await summarizeDocumentStep(id);
+          if (!result.ok) return await pauseJob(result.notice);
+        }
       }
+      await inheritCourseFromFolder();
+      // A course that fails for another reason doesn't hold up the others; they are
+      // reported together at the end.
+      const failedCourses: string[] = [];
+      for (const key of await staleCourseKeys()) {
+        const result = await summarizeCourseStep(key);
+        if (result.ok) continue;
+        if (result.quota) return await pauseJob(result.notice);
+        failedCourses.push(result.notice);
+      }
+      if (failedCourses.length) {
+        return await pauseJob(`Summaries paused: ${failedCourses.length} course summar${failedCourses.length === 1 ? "y" : "ies"} failed (${failedCourses.slice(0, 3).join("; ")}). Retry to try again.`);
+      }
+      if (await finishJob()) return;
     }
-    await inheritCourseFromFolder();
-    for (const key of await staleCourseKeys()) {
-      const result = await summarizeCourseStep(key);
-      if (!result.ok) return await pauseJob(result.quotaNotice);
-    }
-    await finishJob();
   } catch (error) {
     await failJob(error instanceof Error ? error.message : "The summary job failed.");
     throw error;
@@ -88,7 +101,7 @@ async function summarizeDocumentStep(documentId: string): Promise<StepResult> {
       courseSemester: grouping?.semester ?? null, courseKey: grouping?.key ?? null,
     }).where(eq(documents.id, documentId));
   } catch (error) {
-    if (error instanceof SummaryQuotaError) return { ok: false, quotaNotice: quotaNotice(error) };
+    if (error instanceof SummaryQuotaError) return { ok: false, notice: quotaNotice(error), quota: true };
     // Any other failure is recorded on the document so the job moves on; a retry re-queues it.
     await db.update(documents).set({
       summaryStatus: "failed", summaryError: (error instanceof Error ? error.message : "Summary failed.").slice(0, 500),
@@ -186,9 +199,11 @@ async function summarizeCourseStep(courseKey: string): Promise<StepResult> {
     await db.insert(courseSummaries).values({ courseKey, ...values })
       .onConflictDoUpdate({ target: courseSummaries.courseKey, set: values });
   } catch (error) {
-    if (error instanceof SummaryQuotaError) return { ok: false, quotaNotice: quotaNotice(error) };
-    // Leave the old roll-up in place; the next run tries again.
-    console.error(`Course summary for ${courseKey} failed:`, error instanceof Error ? error.message : error);
+    if (error instanceof SummaryQuotaError) return { ok: false, notice: quotaNotice(error), quota: true };
+    // Reported on the dashboard once the other courses are done; the old roll-up stays
+    // in place and a retry rebuilds it.
+    const reason = error instanceof Error ? error.message : "unknown error";
+    return { ok: false, notice: `${label}: ${reason.slice(0, 150)}`, quota: false };
   }
   await touchSummaryJob();
   await new Promise((resolve) => setTimeout(resolve, REQUEST_SPACING_MS));
@@ -200,9 +215,10 @@ async function pauseJob(notice: string) {
   await setSummaryJobState({ status: "paused", notice });
 }
 
+/** Sets the job idle unless documents arrived meanwhile; returns false to keep working. */
 async function finishJob() {
   "use step";
-  await setSummaryJobState({ status: "idle" });
+  return finishSummaryJobIfNoPendingWork();
 }
 
 async function failJob(message: string) {

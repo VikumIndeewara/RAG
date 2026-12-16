@@ -24,4 +24,10 @@ describe("detectOverviewIntent", () => {
     assert.equal(detectOverviewIntent("What is a contrast?"), null);
     assert.equal(detectOverviewIntent("my resources"), null);
   });
+
+  it("leaves follow-ups about the conversation to normal search", () => {
+    assert.equal(detectOverviewIntent("Summarize this"), null);
+    assert.equal(detectOverviewIntent("Give me the key points of that"), null);
+    assert.equal(detectOverviewIntent("summarize these notes"), null);
+  });
 });

@@ -4,12 +4,15 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 type SummaryState = {
-  job: { status: "idle" | "running" | "paused"; notice: string | null; updatedAt: string | null };
+  job: { status: "idle" | "running" | "paused"; notice: string | null; updatedAt: string | null; stalled: boolean };
   progress: { documents: { done: number; pending: number; failed: number }; courses: number };
   model: string;
 };
 
-const POLL_MS = 10_000;
+// Faster while running; slower otherwise, so a job started by an upload or Drive import
+// (or one that pauses later) still shows up without reloading the page.
+const RUNNING_POLL_MS = 10_000;
+const IDLE_POLL_MS = 30_000;
 
 /** Admin panel for the background job that writes document and course summaries. */
 export function LibrarySummaries() {
@@ -31,15 +34,13 @@ export function LibrarySummaries() {
 
   const running = state?.job.status === "running";
 
-  // Load once, then refresh while the job runs.
   useEffect(() => {
     let active = true;
     const load = () => request()
       .then((next) => { if (active) { setState(next); setError(""); } })
       .catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : "Could not load the summary status."); });
     void load();
-    if (!running) return () => { active = false; };
-    const timer = setInterval(() => void load(), POLL_MS);
+    const timer = setInterval(() => void load(), running ? RUNNING_POLL_MS : IDLE_POLL_MS);
     return () => { active = false; clearInterval(timer); };
   }, [request, running]);
 
@@ -59,8 +60,9 @@ export function LibrarySummaries() {
   const total = docs ? docs.done + docs.pending + docs.failed : 0;
   const percent = total && docs ? Math.round((docs.done / total) * 100) : 0;
   const paused = state?.job.status === "paused";
-  const canStart = state && !running && (paused || (docs?.pending ?? 0) > 0 || (docs?.failed ?? 0) > 0);
-  const status = !state ? "" : running ? "Running" : paused ? "Paused" : docs?.pending || docs?.failed ? "Waiting" : "Up to date";
+  const stalled = Boolean(running && state?.job.stalled);
+  const canStart = state && (stalled || (!running && (paused || (docs?.pending ?? 0) > 0 || (docs?.failed ?? 0) > 0)));
+  const status = !state ? "" : stalled ? "Stalled" : running ? "Running" : paused ? "Paused" : docs?.pending || docs?.failed ? "Waiting" : "Up to date";
 
   return <section className="admin-import-section" aria-labelledby="summaries-title">
     <div>
@@ -77,11 +79,12 @@ export function LibrarySummaries() {
     {state && docs && <article className="admin-import-card">
       <div className="admin-import-heading">
         <div><strong>{docs.done.toLocaleString()} of {total.toLocaleString()} documents summarised</strong><span>{state.progress.courses} course roll-ups</span></div>
-        <span className={`admin-import-status ${running ? "status-processing" : paused ? "status-paused" : status === "Up to date" ? "status-completed" : ""}`}>{status}</span>
+        <span className={`admin-import-status ${stalled ? "status-failed" : running ? "status-processing" : paused ? "status-paused" : status === "Up to date" ? "status-completed" : ""}`}>{status}</span>
       </div>
       <progress value={docs.done} max={total || 1} aria-label={`${percent}% of documents summarised`} />
       <p className="admin-import-counts">{docs.pending.toLocaleString()} waiting · {docs.failed.toLocaleString()} failed{docs.failed ? " (retried when you start the job)" : ""}</p>
-      {canStart && !paused && <button className="admin-retry-button" type="button" onClick={() => void start()} disabled={starting}>{starting ? "Starting…" : docs.failed && !docs.pending ? "Retry failed" : "Summarise now"}</button>}
+      {stalled && <p className="admin-import-counts">The running job hasn&apos;t reported progress for over 30 minutes. Restart it to continue.</p>}
+      {canStart && !paused && <button className="admin-retry-button" type="button" onClick={() => void start()} disabled={starting}>{starting ? "Starting…" : stalled ? "Restart" : docs.failed && !docs.pending ? "Retry failed" : "Summarise now"}</button>}
     </article>}
 
     {error && <div className="admin-error admin-banner" role="alert">{error}</div>}
