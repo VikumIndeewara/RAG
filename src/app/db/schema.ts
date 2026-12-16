@@ -6,3 +6,4 @@ export { chatAttachments, chatAttachmentChunks } from './schemas/chat-attachment
 export { bulkImportBatches, bulkImportFiles } from './schemas/bulk-import-schema';
 export { rateLimitEvents } from './schemas/rate-limit-schema';
 export { appSettings } from './schemas/app-settings-schema';
+export { userOnboarding } from './schemas/onboarding-schema';

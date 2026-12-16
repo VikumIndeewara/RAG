@@ -11,8 +11,10 @@ import { ExtractionNote } from "@/components/extraction-badge";
 import { EXTRACTION_METHOD_INFO, isExtractionSummary, type ExtractionMethod, type ExtractionSummary } from "@/lib/processor/extraction-methods";
 import { ThemeToggle, useTheme } from "@/components/theme-provider";
 import { BrandLogo } from "@/components/brand-logo";
+import { GuidedTour } from "@/components/guided-tour";
+import { CHAT_TOUR_STEPS, isTourCachedComplete, setTourCachedComplete } from "@/lib/onboarding/chat-tour";
 
-type IconName = "menu" | "plus" | "settings" | "search" | "paperclip" | "arrow" | "spark" | "chevron" | "close" | "book" | "message" | "sun" | "moon";
+type IconName = "menu" | "plus" | "settings" | "search" | "paperclip" | "arrow" | "spark" | "chevron" | "close" | "book" | "document" | "message" | "sun" | "moon";
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const paths: Record<IconName, ReactNode> = {
@@ -26,6 +28,7 @@ function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     chevron: <path d="m9 18 6-6-6-6" />,
     close: <><path d="m18 6-12 12M6 6l12 12" /></>,
     book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" /><path d="M4 5.5v16M8 7h8M8 11h7" /></>,
+    document: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5M9 13h6M9 17h4" /></>,
     message: <><path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 21 11.5Z" /></>,
     sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" /></>,
     moon: <path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z" />,
@@ -108,6 +111,8 @@ export default function Home() {
   const [atBottom, setAtBottom] = useState(true);
   // Matches the CSS breakpoint where the sidebar becomes a drawer and the source preview a full-screen sheet.
   const [isMobileLayout, setIsMobileLayout] = useState(false);
+  // First-visit guided tour, shown once per account.
+  const [tourOpen, setTourOpen] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -154,6 +159,29 @@ export default function Home() {
     window.addEventListener("focus", refreshOnFocus);
     return () => window.removeEventListener("focus", refreshOnFocus);
   }, [userId, isPending, refreshConversations]);
+
+  // Show the guided tour to signed-in users who haven't finished or skipped it.
+  useEffect(() => {
+    if (!userId || isPending || isTourCachedComplete(userId)) return;
+    let cancelled = false;
+    fetch("/api/onboarding/tour", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() as Promise<{ completed?: boolean }> : null)
+      .then((body) => {
+        if (cancelled || !body) return;
+        if (body.completed) setTourCachedComplete(userId, true);
+        else setTourOpen(true);
+      })
+      .catch(() => { /* no tour if the status can't be checked */ });
+    return () => { cancelled = true; };
+  }, [userId, isPending]);
+
+  function closeTour() {
+    setTourOpen(false);
+    if (!userId) return;
+    // Finishing and skipping both count as done.
+    setTourCachedComplete(userId, true);
+    void fetch("/api/onboarding/tour", { method: "POST" }).catch(() => { /* cached locally; the server is asked again next device */ });
+  }
 
   useEffect(() => {
     const savedModel = window.localStorage.getItem("ragapp:ai-model");
@@ -541,10 +569,10 @@ export default function Home() {
           {/* <button className="nav-item current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button> */}
           <button className="new-chat-button current" type="button" onClick={startNewChat}><Icon name="message" /><span>New conversation</span></button>
           <div className="sidebar-label recent-label">RECENT</div>
-          {conversations.length ? <div className="conversation-list" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => { setDrawerOpen(false); setDeleteConfirmation({ type: "conversation", conversation }); }}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
+          {conversations.length ? <div className="conversation-list" data-tour="history" aria-label="Recent conversations">{conversations.map((conversation) => <div key={conversation.id} className="conversation-entry"><button className={`conversation-item${activeConversationId === conversation.id ? " selected" : ""}`} type="button" onClick={() => void openConversation(conversation)} title={conversation.topic}><Icon name="message" size={15} /><span>{conversation.topic}</span></button><button className="conversation-delete" type="button" aria-label={`Delete conversation: ${conversation.topic}`} title="Delete conversation" disabled={deletingConversationId !== null || deletingAllConversations || isSearching || loadingConversation} onClick={() => { setDrawerOpen(false); setDeleteConfirmation({ type: "conversation", conversation }); }}><Icon name="close" size={13} /></button></div>)}</div> : historyError ? <div className="empty-history history-error" data-tour="history"><span>{historyError}</span><button type="button" onClick={() => void refreshConversations()}>Retry</button></div> : historyLoading ? <div className="empty-history" data-tour="history"><span className="loading-orb" /><span>Loading conversations…</span></div> : <div className="empty-history" data-tour="history"><span className="history-line" /><span>Your conversations<br />will show up here</span></div>}
         </div>
         <div className="sidebar-bottom">
-          <Link className="nav-item" href="/upload" title="Search resources"><Icon name="book" /><span>My resources</span></Link>
+          <Link className="nav-item" href="/upload" title="My resources" data-tour="my-resources"><Icon name="book" /><span>My resources</span></Link>
           <button className="nav-item" type="button" onClick={() => { setDrawerOpen(false); void openSettings(); }} title="Settings"><Icon name="settings" /><span>Settings</span></button>
           <div className="sidebar-footer"><span className="footer-avatar">{user?.name?.trim().charAt(0).toUpperCase() || "S"}</span><span className="footer-brand">SOR Study Assistant</span><span className="footer-plan">FREE</span></div>
         </div>
@@ -554,11 +582,11 @@ export default function Home() {
       <section className="chat-main" inert={(isMobileLayout && Boolean(previewSource)) || undefined}>
         <header className="chat-header">
           <div className="header-left">
-            <button ref={menuButtonRef} className="icon-button header-menu" type="button" onClick={openNavigation} aria-label="Open menu" aria-controls="chat-navigation" aria-expanded={drawerOpen}><Icon name="menu" /></button>
+            <button ref={menuButtonRef} className="icon-button header-menu" data-tour="menu" type="button" onClick={openNavigation} aria-label="Open menu" aria-controls="chat-navigation" aria-expanded={drawerOpen}><Icon name="menu" /></button>
             <div className="breadcrumb"><span>Workspace</span><Icon name="chevron" size={14} /><strong>{activeTopic || "New chat"}</strong></div>
           </div>
           <div className="header-actions">
-            <Link className="resource-search" href="/resources/search" aria-label="Search resources" title="Search resources"><Icon name="search" size={16} /><span>Search resources</span></Link>
+            <Link className="resource-search" href="/resources/search" data-tour="search-resources" aria-label="Search resources" title="Search resources"><Icon name="document" size={16} /><span>Search resources</span></Link>
             <ThemeToggle />
             <span className="header-divider" />
             {isPending ? <span className="profile-loading" /> : user ? (
@@ -633,7 +661,7 @@ export default function Home() {
           <div className="composer-wrap">
             {messages.length > 0 && !atBottom && <button className="jump-to-latest" type="button" onClick={() => { setAtBottom(true); scrollToLatest(); }} aria-label="Scroll to the latest message"><Icon name="chevron" size={16} /></button>}
             {notice && <div className="chat-notice" role="status"><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="Dismiss"><Icon name="close" size={14} /></button></div>}
-            <form className="composer" onSubmit={submitPrompt}>
+            <form className="composer" data-tour="composer" onSubmit={submitPrompt}>
               {uploadingAttachments && <div className="attachment-upload-progress" role="status" aria-live="polite">
                 <span className="attachment-upload-icon"><Icon name="paperclip" size={17} /></span>
                 <span className="attachment-upload-details"><strong>{uploadingAttachmentName || "Preparing attachment…"}</strong><span>Uploading and preparing your attachment</span><span className="attachment-upload-track"><i /></span></span>
@@ -647,7 +675,7 @@ export default function Home() {
                   event.currentTarget.form?.requestSubmit();
                 }
               }} rows={1} enterKeyHint="send" aria-label="Message SOR Study Assistant" placeholder="Ask anything about your resources..." disabled={loadingConversation || isSearching || uploadingAttachments} />
-              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif" multiple disabled={isSearching || loadingConversation || uploadingAttachments} onChange={(event) => void handleFiles(event.target.files)} /><button className="composer-icon" type="button" aria-label="Add PDF or image attachments" title={uploadingAttachments ? "Preparing attachments" : "Add PDFs or images (under 5 MB each)"} disabled={isSearching || loadingConversation || uploadingAttachments} onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">{uploadingAttachments ? "Preparing attachments…" : "Enter to send · Shift+Enter for a new line"}</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || uploadingAttachments || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
+              <div className="composer-toolbar"><div className="composer-tools"><input ref={fileRef} className="visually-hidden" type="file" accept="application/pdf,.pdf,image/jpeg,image/png,image/webp,image/gif" multiple disabled={isSearching || loadingConversation || uploadingAttachments} onChange={(event) => void handleFiles(event.target.files)} /><button className="composer-icon" data-tour="attach" type="button" aria-label="Add PDF or image attachments" title={uploadingAttachments ? "Preparing attachments" : "Add PDFs or images (under 5 MB each)"} disabled={isSearching || loadingConversation || uploadingAttachments} onClick={() => fileRef.current?.click()}><Icon name="plus" size={19} /></button><span className="tool-separator" /><button className="search-mode" type="button" onClick={() => setNotice("Search is scoped to your workspace resources.")}><Icon name="search" size={15} /><span>Search</span></button></div><div className="composer-submit-group"><span className="composer-hint">{uploadingAttachments ? "Preparing attachments…" : "Enter to send · Shift+Enter for a new line"}</span><button className="send-button" type="submit" aria-label="Send message" disabled={isSearching || loadingConversation || uploadingAttachments || !prompt.trim()}><Icon name="arrow" size={18} /></button></div></div>
             </form>
             <p className="composer-caption">SOR Study Assistant can make mistakes. Check important information against your sources.</p>
           </div>
@@ -672,6 +700,7 @@ export default function Home() {
           <div className="delete-confirm-actions"><button className="delete-confirm-cancel" type="button" disabled={deletingAllConversations || deletingConversationId !== null} onClick={() => setDeleteConfirmation(null)}>Cancel</button><button className="delete-confirm-submit" type="button" disabled={deletingAllConversations || deletingConversationId !== null} onClick={() => deleteConfirmation.type === "all" ? void deleteAllConversations() : void deleteConversation(deleteConfirmation.conversation)}>{deletingAllConversations || deletingConversationId ? "Deleting…" : "Delete"}</button></div>
         </section>
       </div>}
+      {tourOpen && !historyLoading && !loadingConversation && !modalOpen && !drawerOpen && <GuidedTour steps={CHAT_TOUR_STEPS} onClose={closeTour} />}
     </main>
   );
 }

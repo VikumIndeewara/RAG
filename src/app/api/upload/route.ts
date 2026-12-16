@@ -5,10 +5,18 @@ import { auth } from "@/lib/auth/auth";
 import { db } from "@/app/db/db";
 import { chunks } from "@/app/db/schemas/chunk-schema";
 import { documents } from "@/app/db/schemas/document-schema";
-import { runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
+import { resolveExtractionTarget, runPdfProcessor, type PdfProcessorRun } from "@/lib/processor/extraction";
 import { checkRateLimit, rateLimitResponse } from "@/lib/rateLimit/rate-limit";
 import { reportError } from "@/lib/observability/report-error";
 import { getProcessorChunks, getUploadFileIssue } from "./upload-validation";
+
+/** Which PDF processor the next upload will use (Docling only when it's preferred and online). */
+export async function GET() {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user) return Response.json({ error: "Please sign in to upload files." }, { status: 401 });
+  const { method } = await resolveExtractionTarget();
+  return Response.json({ extractionMethod: method }, { headers: { "Cache-Control": "private, no-store" } });
+}
 
 export async function POST(request: Request) {
   const session = await auth.api.getSession({ headers: await headers() });
